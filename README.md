@@ -27,22 +27,6 @@ Linux/NixOS 向け native C ツールの設計リポジトリです。
 | [追加機能候補](docs/FEATURES.ja.md) | 採用前の提案と追記用フォーム |
 | [OpenCode 用 goal prompt](docs/GOAL_PROMPT.ja.md) | この repo 内で単独貼付して使う実装依頼文 |
 
-## 次の実装を依頼する方法
-
-1. `docs/FEATURES.ja.md` の提案から採用したいものを選びます。
-2. `docs/GOAL_PROMPT.ja.md` 末尾の「採用した追加機能」に追記します。
-3. この repo を作業ディレクトリとして OpenCode を開き、`/goal` の入力先へ
-   **そのファイルの本文全体**を貼り付けます。
-
-```bash
-cd /path/to/browser-session-cli
-cat docs/GOAL_PROMPT.ja.md
-opencode .
-```
-
-`/goal` 自体の引数形式やファイル展開はここでは仮定していません。
-通常の実装プロンプトとしても同じ本文を利用できます。
-
 ## 公開データ
 
 この初期版には文書と `.gitignore` だけを含めています。
