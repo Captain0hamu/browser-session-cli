@@ -5,6 +5,51 @@
 実サイト手動確認の節に限り、ユーザーの明示許可を得て既存 Firefox profile を読み取った。
 実 Cookie/profile、account identity、応答 HTML は repo・検証ログへ保存していない。
 
+## 最終 local gate 確定（2026-12-09）
+
+下記の途中経過を上書きせず、最終完了の通知と実ログ確認を追記する。
+**P3 / P4 / P5 local gate は通過。Remote 改名 / CI / release 公開 gate はまだ未完了。**
+P5全体の完了や公開 download 成功を意味しない。
+
+### 最終 Release / ASan・UBSan
+
+| Build | Suites | 実時間 | Private evidence |
+|---|---:|---:|---|
+| Release `build-migration` | 13/13成功 | 117.75秒 | `/tmp/opencode/seshpeek-final-native-ctest.log` |
+| ASan/UBSan `build-migration-asan` | 13/13成功 | 130.81秒 | `/tmp/opencode/seshpeek-final-asan-ctest.log` |
+
+今回は installer を除外していない。Source の `def test_*` 宣言を regex count して196 Python methodsを確認:
+既存123 + branding5 + installer37 + release24 + source-audit7。
+Native process adapter harness 一つは別枠。実 Bash / Zsh / Fish の回帰も suite に含む。
+下記の旧12 suites / installer除外の記録を最終結果として流用していない。
+
+### 実 assets と native lifecycle
+
+最終 assets は private `/tmp/opencode/sesh-final.goFaht/release-assets/` に生成した。
+`SHA256SUMS` の7 entries全てを SHA-256で検証し、asset installer と root `install.sh` の byte一致も再確認した。
+
+| Asset | Size |
+|---|---:|
+| `seshpeek-0.3.0-linux-x86_64` | 18,292,784 bytes |
+| `seshpeek-0.3.0-linux-x86_64-materials.tar.gz` | 389,428,266 bytes |
+| `seshpeek-0.3.0-linux-x86_64.THIRD_PARTY_NOTICES` | 1,907,102 bytes |
+
+Binary hash は引き続き `a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63`。
+実 assets で native installer smoke を2回通過し、install / rollback 後の各14 CLI testsを実行時 summary から検証した。
+両 aliases / help、foreign sentinels の保持、owned uninstall が成功した。
+Upgrade は private TEST-ONLY static0.3.1であり、公開版・次の正式 release として扱わない。
+
+### Static runtime の観測範囲
+
+同じ final hash に対する [次節](#最終-static-runtimep5-local-lifecycle-追加検証2026-12-09) の
+host105 binary methods + metadata1、source/storeなし Debian105 binary methods、各環境の実 browser / keyring3 smokes、
+4,187 material checksums、Debian pristine / modified GLib relink 各14 testsの記録を維持する。
+Debian の runtime-only環境には CMake/source helper を置いていないため、branding全5 methods成功とは主張しない。
+Binary-facing4 methodsは成功。Build-only1 methodを含めた最初の実行の helper不在errorも保持する。
+
+CI artifact upload は tagだけ・retention1日とする変更を追加したが、remote CIの実行・成功はまだ確認していない。
+本節は local gate の確定であり、remote/publication の結果を先取りしない。
+
 ## 最終 static runtime・P5 local lifecycle 追加検証（2026-12-09）
 
 以下は main / installer / static 検証担当から確認した最新の測定を集約したもの。

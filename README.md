@@ -178,7 +178,8 @@ P1 の CLI / help / terminal UX は実装し、今回の Release / ASan・UBSan�
 P3 は本体 MIT を採用し、最終 static artifact に対応する source / notices / pristine・modified GLib relink を検証しました。
 P4 は正式名 `seshpeek` / legacy `bsess` の local 移行検証を完了しました。Remote 改名・公開は未実施です。
 P5 は installer37 / release24の個別試験、native install → test-only update → rollback → uninstall を検証しました。
-最終 Release / ASan 全 suite は実行中で、remote 改名・公開 gate は未完了です。
+最終 Release / ASan・UBSan は各13 suites（196 Python methods + native harness）成功し、P3 / P4 / P5の local gate は通過しました。
+Remote 改名・CI / release 公開 gate は未完了で、P5全体の完了とは扱いません。
 現行版の build / tests と公開 gate の成功は、完了した実測だけを記録します。
 資料の入口は [docs/README.ja.md](docs/README.ja.md)、
 Active goal 本文は [docs/GOAL_REMAINING.ja.md](docs/GOAL_REMAINING.ja.md)。

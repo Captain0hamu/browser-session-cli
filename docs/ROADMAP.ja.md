@@ -154,12 +154,14 @@ Installer の release URLs を固定する前に行う。
 
 ## P5 — Installer・release・公開 repo を配布向けに整える
 
-**状態: 実装中・公開 gate 未完了。** 現在の開発用 build / install 手順と公開 installer / release gate は別。
+**状態: local gate 通過・公開 gate 未完了。** 現在の開発用 build / install 手順と公開 installer / release gate は別。
 公開 release asset はまだなく、作業中の installer を公開・検証済みと扱わない。
 Installer37 / release24の個別試験と、native install / test-only update / rollback / uninstall は通過。
 Install / update / rollback の SIGTERM / SIGKILL journal recovery を検証した。
 Verified older generations / small history は uninstall まで保持し、未検証の abandoned material は診断付きで残す。
-最終 Release / ASan 全 suite は実行中。手順・要件は [INSTALL](INSTALL.ja.md)。
+最終 Release / ASan・UBSan 各13 suites（196 Python methods + native harness）も成功。
+Local assets の7 checksum を検証した。Remote 改名 / CI / release 公開は未実施で、P5全体は未完了。
+手順・要件は [INSTALL](INSTALL.ja.md)。
 
 **依存:** P3 の検証済み artifacts と P4 の正式名。Installer は binary の非互換を修復するものではない。
 

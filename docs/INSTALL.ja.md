@@ -1,6 +1,6 @@
 # Install / update / rollback / uninstall
 
-更新: 2026-12-09。**Linux x86_64の local artifact / installer 試験は通過。Remote 改名・release 公開はまだ未実施。**
+更新: 2026-12-09。**Linux x86_64の P3 / P4 / P5 local gate は通過。Remote 改名・CI / release 公開はまだ未完了。**
 以下は手元で検証した assets を使う手順であり、公開 download URL が利用可能という案内ではない。
 実測は [VALIDATION](VALIDATION.ja.md)、旧名互換は [MIGRATION](MIGRATION.ja.md) を参照する。
 
@@ -22,6 +22,8 @@ seshpeek-0.3.0-linux-x86_64.THIRD_PARTY_NOTICES
 seshpeek-0.3.0-linux-x86_64-materials.tar.gz
 SHA256SUMS
 install.sh
+release.json
+README.txt
 ```
 
 Binary だけでなく対応する source / notices / relink materials の取得経路も保持する。

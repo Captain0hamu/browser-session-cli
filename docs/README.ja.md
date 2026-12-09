@@ -10,8 +10,8 @@ P1 の用途別 CLI / help / terminal UX は実装し、今回の回帰 gate を
 **[GOAL_REMAINING.ja.md](GOAL_REMAINING.ja.md) が追加依頼後の active goal。**
 P2 → P3 → P4 → P5 の gate を順に検証する。P1 の互換性・既存差分は維持する。
 本体 MIT と正式名は決定済み。P3 material の技術 gate、P4 local 移行回帰は通過。
-P5 installer / release 個別試験と native lifecycle は通過。最終 Release / ASan 全 suite は実行中。
-Remote 改名 / 公開 gate は未完了。
+P5 installer / release 個別試験と native lifecycle、最終 Release / ASan・UBSan 各13 suitesは通過。
+P3 / P4 / P5の local gate は完了。Remote 改名 / CI / 公開 gate は未完了で、P5全体の完了とはしない。
 実機未検証の target や未公開 artifact を、対応・公開済みと扱わない。
 
 読む順:
