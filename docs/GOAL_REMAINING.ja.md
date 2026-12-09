@@ -25,9 +25,10 @@ P1 の既存差分を維持し、[ROADMAP](ROADMAP.ja.md) の順に実装・実�
   [release.json](../release.json) を定義元とし、[MIGRATION](MIGRATION.ja.md) の互換方針で P4 を進める。
 - P1 / P2 と P3 static candidate の技術検証は完了した記録を維持する。
   P3 の最終 material / pristine・modified GLib relink、P4 の local 改名回帰は追加検証を通過した。
-  P5 installer37 / release24の個別試験と native lifecycle は通過した。
-  最終 Release / ASan・UBSan 各13 suitesも成功し、P3 / P4 / P5の local gate は通過した。
-  Remote 改名 / CI / 公開 gate は未完了で、P5全体は完了扱いしない。
+  P5 installer43 / release24の個別試験と stable-lock uninstall / reinstall の native lifecycle は通過した。
+  以前の Release / ASan・UBSan 各13 suites、Nix package と修正後 Debian gate も成功した。
+  Remote は `Captain0hamu/seshpeek` へ改名済み、旧 URL の301 redirect と repository ID 保持を確認。
+  最新 installer 強化後の全 suite 再確認・最新 remote CI / tag / 公開 gate は未完了で、P5全体は完了扱いしない。
 - 実機・runner、署名鍵、公開 asset、認可がない gate は未完了とする。
 - 必要なユーザー判断・外部操作が blocker になった場合だけ、完了範囲と必要入力を明示して停止する。
 - 実 profile / 実サイトを自動 tests に使用せず、実 browser は dedicated temporary profile と

@@ -8,7 +8,8 @@ HTTP の認証付き操作は行いません。Browser 制御は専用 instance 
 **0.3.0の local 移行検証は完了していますが、公開 release / installer の配布開始を示すものではありません。**
 正式名・version・配布 target の定義は [release.json](release.json)。本体は [MIT](LICENSE) です。
 旧名互換、環境変数、runtime の維持方針は [移行ガイド](docs/MIGRATION.ja.md) を参照してください。
-Remote repository はまだ `Captain0hamu/browser-session-cli` で、`Captain0hamu/seshpeek` は移行先です。
+Remote repository は `Captain0hamu/seshpeek` へ改名済みです（旧 URL の301 redirect を確認）。
+公開 release / tag はまだなく、最新 CI と installer 強化後の全 suite 再確認は未完了です。
 
 Local assets からの install / update / rollback / uninstall は [導入ガイド](docs/INSTALL.ja.md)。
 Linux x86_64のみで、kernel >=5.3は API 前提条件（5.3実機の検証済みという意味ではありません）。
@@ -176,10 +177,11 @@ P1 の CLI / help / terminal UX は実装し、今回の Release / ASan・UBSan�
 検証済みの範囲は [検証記録](docs/VALIDATION.ja.md) の実測だけを参照してください。
 追加依頼により P2a と Linux x86_64 の NixOS / native Debian gate を通過しました。
 P3 は本体 MIT を採用し、最終 static artifact に対応する source / notices / pristine・modified GLib relink を検証しました。
-P4 は正式名 `seshpeek` / legacy `bsess` の local 移行検証を完了しました。Remote 改名・公開は未実施です。
-P5 は installer37 / release24の個別試験、native install → test-only update → rollback → uninstall を検証しました。
-最終 Release / ASan・UBSan は各13 suites（196 Python methods + native harness）成功し、P3 / P4 / P5の local gate は通過しました。
-Remote 改名・CI / release 公開 gate は未完了で、P5全体の完了とは扱いません。
+P4 は正式名 `seshpeek` / legacy `bsess` の local 移行と remote 改名を完了しました。
+P5 は installer43 / release24の個別試験と、native install → test-only update → rollback → uninstall → reinstall を検証しました。
+Uninstall 後も stable prefix lock と小さな recovery receipts を意図的に保持します。
+以前の Release / ASan・UBSan 各13 suitesに加え、Nix package と修正後 Debian gate も成功しました。
+最新 installer 強化後の全 suite 再確認・最新 remote CI / release 公開は未確認で、P5全体の完了とは扱いません。
 現行版の build / tests と公開 gate の成功は、完了した実測だけを記録します。
 資料の入口は [docs/README.ja.md](docs/README.ja.md)、
 Active goal 本文は [docs/GOAL_REMAINING.ja.md](docs/GOAL_REMAINING.ja.md)。

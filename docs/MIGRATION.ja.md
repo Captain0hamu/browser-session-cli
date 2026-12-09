@@ -1,6 +1,6 @@
 # seshpeek への移行
 
-更新: 2026-12-09。**P4 local 移行回帰 gate は通過。Remote 改名・release 公開は未完了。**
+更新: 2026-12-09。**P4 local 移行回帰と remote 改名は完了。最新 CI / release 公開は未確認。**
 実測は [VALIDATION](VALIDATION.ja.md)、配布 gate は [DISTRIBUTION](DISTRIBUTION.ja.md) を参照する。
 
 ## 正式名と定義元
@@ -14,8 +14,12 @@
 | Version | `0.3.0`。公開済みを意味しない |
 | 新しい環境変数 prefix | `SESHPEEK_` |
 | Runtime namespace | 意図的に `bsess` を継続 |
-| Remote 現在地 | `Captain0hamu/browser-session-cli` |
-| Remote 移行予定先 | `Captain0hamu/seshpeek`。まだ改名・push・release 公開していない |
+| Remote 現在地 | `Captain0hamu/seshpeek`。改名・既存 SSH による push を確認 |
+| 旧 Remote | `Captain0hamu/browser-session-cli`。新 URL への301 redirect を確認 |
+
+Repository ID `1489413273` は改名前後で保持された。
+HTTPS OAuth の workflow write scope では push できなかったが、既存の SSH 認可で成功した。
+この操作のための認証情報・鍵・認証設定の変更は行っていない。Tag / release 公開はまだ行っていない。
 
 2026-12-09 の read-only 名称調査では、GitHub repository 完全名検索0件、PyPI/npm は404だった。
 検索したサービス・時点での観測であり、名称の世界的な一意性・使用権・商標権を保証しない。
@@ -58,7 +62,7 @@ Caller identity は正式名 `seshpeek` を使い、通常の新しいアプリ�
 過去の P1 / P2 / P3 検証にある `bsess`、version、commands、hash は当時の事実として維持する。
 旧 artifact の成功・hash を新 `seshpeek` artifact の証拠に転記しない。
 0.3.0の配布 material / relink の技術検証は完了した。
-Installer transaction の個別試験・native lifecycle は通過した。手順は [INSTALL](INSTALL.ja.md)。
-最終 Release / ASan・UBSan 全13 suitesも成功した。
-Remote rename / redirects / release URLs の更新、CI / release 公開は別 gate。
-定義内の予定 repository 名だけで URL が実在する・asset を取得できるとは判断しない。
+Installer 強化後の個別試験・native uninstall / reinstall は通過した。手順は [INSTALL](INSTALL.ja.md)。
+以前の Release / ASan・UBSan 全13 suitesは成功したが、最新強化後の全 suite 再確認は実行中。
+Remote rename / redirect と push は確認済み。最新 CI / tag / release 公開は別 gate。
+Repository の実在・push 成功を、release asset の公開・取得成功と混同しない。

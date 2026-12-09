@@ -5,6 +5,67 @@
 実サイト手動確認の節に限り、ユーザーの明示許可を得て既存 Firefox profile を読み取った。
 実 Cookie/profile、account identity、応答 HTML は repo・検証ログへ保存していない。
 
+## Remote 移行・uninstall retirement 強化の追加記録（2026-12-09）
+
+以下は完了通知・実測 evidence を集約した最新状態。過去節の旧名・counts・途中状態は変更しない。
+**最新 installer の個別試験と actual native lifecycle は成功。強化後の host 全13 suites再確認は実行中。**
+最新 remote CI / tag / release 公開の成功はまだ確認していない。
+
+### Remote 改名と CI の境界
+
+- Canonical repository は `Captain0hamu/seshpeek` に改名済み。
+  Repository ID `1489413273` を保持し、旧 `Captain0hamu/browser-session-cli` の301 redirect を観測した。
+- HTTPS OAuth は workflow write scope が不足して push できず、既存 SSH 認可による push は成功した。
+  認証情報・鍵・認証設定の変更は行っていない。Push 成功は CI / release 成功を意味しない。
+- 旧 `b184e8b` の CI は native D-Bus socket の長い temporary path で失敗した。
+  同 run の portable approved-hash gate は `a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63` で成功。
+- `e55c959` で CI の private path を短い `/tmp/sp.XXXXXXXX` に変更した。
+  関連する Chrome offline28 methods は Release / ASan の両方で成功したが、最新 remote CI 成功の代替にはしない。
+  `1469798` は Debian context に `.github` を含める修正。旧 commit の CI 結果をこれらの成功へ読み替えない。
+
+### Nix package と修正後 Debian gate
+
+通常の Nix package:
+`/nix/store/m3rf338pvp600qyxn41yw8nr6036jxgi-seshpeek-0.3.0`。
+両 entrypoints の `seshpeek 0.3.0`、canonical auth patterns、両名の Bash / Zsh / Fish completions の install を確認。
+Packaged binary に対する branding5 methodsは0.400秒で成功した。
+これは Nix package の検証であり、store 不要な static artifact の検証とは別。
+
+修正後の native Debian gate は Release / ASan 各13 suitesと、各 build の Firefox / 実 Google Chrome /
+Chrome offline-keyring の3 smokes（計6）が成功した。
+Summary: `/tmp/opencode/seshpeek-final-debian-fixed.log`。
+詳細 logs: `/tmp/opencode/bsess-debian.WnaSKt/logs/`。
+この snapshot の成功を、後から追加した uninstall retirement 強化の全 suite 成功には転用しない。
+
+### Stable lock と atomic uninstall retirement
+
+`f10dec7` の installer 強化は、installer43 testsが178.1秒、release24 testsが8.4秒で成功した。
+Canonical root の作成・atomic retirement・復旧・EXIT cleanup を同じ prefix lock で直列化する。
+Lock inode は uninstall でも unlink せず、checksum 付きのサイズ制限した receipt から cleanup を再開する。
+小さな receipt は `PREFIX/share` に意図的に残す。Unverified drafts / abandoned material は保持し、推測して削除しない。
+Deterministic concurrency test で cutover 中の別 process による canonical root 再作成を阻止することを確認し、
+failure / SIGTERM / SIGKILL testsも成功した。運用上の保持契約は [INSTALL](INSTALL.ja.md)。
+
+新 assets は private `/tmp/opencode/sesh-release-final.Q0PVW4/assets/`。
+`SHA256SUMS` の7 entriesが成功し、生成済み asset `install.sh` と root の script が byte一致することを確認した。
+Actual native binary0.3.0は引き続き hash `a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63`。
+Upgrade は別途 build した private **TEST-ONLY static0.3.1**（store prefix `80psck13dqg7199g3zi29h5v7vif27v8`）で、
+公開版・次の正式 release として扱わない。
+
+`b665944` の actual smoke は install / aliases / help / CLI14 → update → rollback / CLI14 →
+uninstall → reinstall / version aliases → uninstall を通過し、foreign sentinels を保持した。
+Uninstall / reinstall / uninstall 前後で stable lock の `st_dev` / `st_ino` が不変で、
+出力 `reinstall_with_stable_lock=PASS` を確認した。通常の user prefix は変更していない。
+
+最新強化後の host 全 suite は以下へ記録中。**この追記時点では完了通知を受けておらず、成功を主張しない。**
+
+```text
+/tmp/opencode/seshpeek-retirement-native-ctest.log
+/tmp/opencode/seshpeek-retirement-asan-ctest.log
+```
+
+Latest ready commit の選定・remote CI・tag / release 公開は、この再確認と別に結果を記録する。
+
 ## 最終 local gate 確定（2026-12-09）
 
 下記の途中経過を上書きせず、最終完了の通知と実ログ確認を追記する。

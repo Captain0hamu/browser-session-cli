@@ -76,8 +76,9 @@ P3 candidate は rule DB を内蔵し、musl/static libraries による単一 ex
 最終0.3.0の同じ binary hash でも host / Nix store・source 不在 Debian の移設・実 browser / keyring を検証した。
 ただし dependency 由来の store 文字列は残る。0.3.0の source / notices / LGPL relink 材料の技術 gate は通過した。
 通常の Nix package と static artifact、公開 release は別物。
-本体 [MIT](../LICENSE) は承認済み。P5 installer / native lifecycle、最終 Release / ASan・UBSan 各13 suitesは通過。
-Remote / CI / 公開 gate は未完了で、他 OS / kernel / 友人端末の検証済みを意味しない。
+本体 [MIT](../LICENSE) は承認済み。P5 installer 強化後の個別試験 / native lifecycle は通過。
+修正後 Debian の Release / ASan・UBSan 各13 suitesと計6 browser/keyring smokes、Nix package の aliases / completion も成功。
+最新 installer 強化後の host 全 suite 再確認と最新 CI / 公開 gate は未完了。他 OS / kernel / 友人端末の成功を意味しない。
 
 ## 未対応・未検証
 

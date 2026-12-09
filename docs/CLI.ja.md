@@ -4,8 +4,8 @@
 `fetch` は情報抽出であり、HTTP 認証リクエストを送るコマンドではない。
 実機検証結果と未対応事項は `VALIDATION.ja.md` に別記する。
 P1 の用途別コマンド・color / help は実装・回帰 gate 通過済み。
-0.3.0の P4 local 移行回帰、installer transaction、最終 Release / ASan・UBSan 各13 suitesは完了。
-Remote / CI / release 公開は別 gate。P5全体の完了とは扱わない。
+0.3.0の P4 local 移行と remote 改名、installer 強化後の個別試験・native lifecycle は完了。
+最新強化後の全 suite 再確認と最新 CI / release 公開は別 gate。P5全体の完了とは扱わない。
 [移行方針](MIGRATION.ja.md)、[UX 仕様](UX.ja.md) と実測記録を区別する。
 
 ## Build / install

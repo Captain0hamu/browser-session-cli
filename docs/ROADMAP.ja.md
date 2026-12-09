@@ -1,7 +1,7 @@
 # 開発順序と完了 gate
 
 Status: 採用した方向と段階分け。全項目を次の一回の loop へ入れる依頼ではない。
-正式名は `seshpeek`（旧名 `bsess`）。P4 local 移行回帰は通過、remote はまだ `browser-session-cli`。P1 は完了し、ユーザーの追加依頼により
+正式名は `seshpeek`（旧名 `bsess`）。P4 local 移行回帰と remote の `seshpeek` への改名は完了。P1 は完了し、ユーザーの追加依頼により
 active goal は [P2〜P5 の継続](GOAL_REMAINING.ja.md) に移行した。
 
 ## 優先順位と依存関係
@@ -128,9 +128,9 @@ help、default data、合成 offline fixture、適用可能な live/key service 
 
 ## P4 — Tool / repo の branding と一貫した移行
 
-**状態: local 実装・移行回帰 gate 通過。Remote 改名・公開は未完了。** 正式名 `seshpeek`、legacy `bsess`、version0.3.0。
+**状態: local 実装・移行回帰と remote 改名は完了。最新 CI / 公開は未確認。** 正式名 `seshpeek`、legacy `bsess`、version0.3.0。
 定義元は [release.json](../release.json)、互換方針は [MIGRATION](MIGRATION.ja.md)。
-Remote は `Captain0hamu/browser-session-cli` のままで、予定先 `Captain0hamu/seshpeek` への改名・公開は未実施。
+Remote は `Captain0hamu/seshpeek`。Repository ID 保持と旧 URL の301 redirect、既存 SSH での push を確認した。
 
 **依存:** 配布できる target / artifact の構成が分かり、日常 UX が完成していること。
 Installer の release URLs を固定する前に行う。
@@ -154,13 +154,14 @@ Installer の release URLs を固定する前に行う。
 
 ## P5 — Installer・release・公開 repo を配布向けに整える
 
-**状態: local gate 通過・公開 gate 未完了。** 現在の開発用 build / install 手順と公開 installer / release gate は別。
+**状態: 最新 installer 個別試験・native lifecycle 通過、全 suite 再確認・公開 gate 未完了。** 現在の開発用 build / install 手順と公開 installer / release gate は別。
 公開 release asset はまだなく、作業中の installer を公開・検証済みと扱わない。
-Installer37 / release24の個別試験と、native install / test-only update / rollback / uninstall は通過。
+Installer43 / release24の個別試験と、native install / test-only update / rollback / uninstall / reinstall は通過。
 Install / update / rollback の SIGTERM / SIGKILL journal recovery を検証した。
 Verified older generations / small history は uninstall まで保持し、未検証の abandoned material は診断付きで残す。
-最終 Release / ASan・UBSan 各13 suites（196 Python methods + native harness）も成功。
-Local assets の7 checksum を検証した。Remote 改名 / CI / release 公開は未実施で、P5全体は未完了。
+Stable prefix lock は unlink せず、atomic root retirement と resumable receipts で uninstall を復旧可能にした。
+以前の Release / ASan・UBSan 各13 suitesは成功。最新強化後の全 suite 再確認は実行中。
+最新 local assets の7 checksum を検証した。Remote 改名・push 済みだが最新 CI / tag / release 公開は未確認で、P5全体は未完了。
 手順・要件は [INSTALL](INSTALL.ja.md)。
 
 **依存:** P3 の検証済み artifacts と P4 の正式名。Installer は binary の非互換を修復するものではない。

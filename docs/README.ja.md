@@ -1,7 +1,7 @@
 # 開発資料の入口
 
 更新: 2026-12-09。正式名 `seshpeek` / legacy `bsess`、version0.3.0の local 移行検証は完了。
-名前・version の正は [release.json](../release.json)。Remote はまだ `Captain0hamu/browser-session-cli`。
+名前・version の正は [release.json](../release.json)。Remote は `Captain0hamu/seshpeek` へ改名済み。
 P1 の用途別 CLI / help / terminal UX は実装し、今回の回帰 gate を通過した。
 実測結果は [VALIDATION](VALIDATION.ja.md) の記録に限る。追加依頼により P2〜P5 の継続作業へ進んだ。
 
@@ -10,8 +10,9 @@ P1 の用途別 CLI / help / terminal UX は実装し、今回の回帰 gate を
 **[GOAL_REMAINING.ja.md](GOAL_REMAINING.ja.md) が追加依頼後の active goal。**
 P2 → P3 → P4 → P5 の gate を順に検証する。P1 の互換性・既存差分は維持する。
 本体 MIT と正式名は決定済み。P3 material の技術 gate、P4 local 移行回帰は通過。
-P5 installer / release 個別試験と native lifecycle、最終 Release / ASan・UBSan 各13 suitesは通過。
-P3 / P4 / P5の local gate は完了。Remote 改名 / CI / 公開 gate は未完了で、P5全体の完了とはしない。
+P5 installer43 / release24の個別試験と stable-lock uninstall / reinstall の native lifecycle は通過。
+以前の Release / ASan・UBSan 各13 suites、Nix package、修正後 Debian gate は通過。
+最新 installer 強化後の全 suite 再確認・最新 remote CI / tag / 公開 gate は未完了で、P5全体の完了とはしない。
 実機未検証の target や未公開 artifact を、対応・公開済みと扱わない。
 
 読む順:

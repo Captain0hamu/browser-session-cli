@@ -1,6 +1,7 @@
 # Install / update / rollback / uninstall
 
-更新: 2026-12-09。**Linux x86_64の P3 / P4 / P5 local gate は通過。Remote 改名・CI / release 公開はまだ未完了。**
+更新: 2026-12-09。**Remote 改名、最新 installer 個別試験と native uninstall / reinstall は完了。**
+最新 installer 強化後の全 suite 再確認・最新 remote CI / release 公開は未確認。Tag はまだない。
 以下は手元で検証した assets を使う手順であり、公開 download URL が利用可能という案内ではない。
 実測は [VALIDATION](VALIDATION.ja.md)、旧名互換は [MIGRATION](MIGRATION.ja.md) を参照する。
 
@@ -65,6 +66,14 @@ Verified older generations と小さな history journals は uninstall まで保
 Uninstall は検証した owned files のみを対象とし、prefix 内の無関係な files を残す。
 検証できない abandoned material は診断を出して保持する。残存物を解決するために prefix 全体を削除しない。
 
+Uninstall は canonical root を atomic に退役先へ移し、checksum 付き receipt で中断後の cleanup を再開する。
+Canonical root の作成・退役・復旧・EXIT cleanup は同じ stable prefix lock で直列化し、
+旧 process が再作成後の新 root を片付けないようにする。
+`PREFIX/share/.seshpeek-installer.lock` は uninstall 時も unlink せず、reinstall 後も同じ inode を使う。
+`PREFIX/share/.seshpeek-retired.XXXXXXXX/` 内にはサイズ制限付きの小さな receipt を意図的に残す。
+したがって「uninstall は PREFIX/share を空にする」「lock を毎回削除する」という契約ではない。
+未検証 draft は保持し、receipt の検証ができなければ推測して削除しない。
+
 ## 開発者向け明示 smoke
 
 `tests/smoke_install.py` は private temporary prefix だけを使用し、通常のユーザー install を変更しない。
@@ -76,4 +85,5 @@ python3 tests/smoke_install.py /absolute/path/to/release-assets \
 ```
 
 Install / aliases / help、native CLI synthetic suite、test-only update、rollback、再度 CLI suite、
-uninstall と foreign files 保持を確認する。友人端末でもまず synthetic data を使い、browser data を共有しない。
+uninstall / reinstall / uninstall と foreign files 保持、stable lock の device / inode 不変を確認する。
+友人端末でもまず synthetic data を使い、browser data を共有しない。

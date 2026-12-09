@@ -3,8 +3,8 @@
 状態: **0.3.0の static artifact / 配布 material の技術 gate は通過。公開 gate は未完了。**
 本体 [MIT](../LICENSE) は明示承認済み。対応 source / patches / notices / objects / linker を export し、
 pristine と modified GLib relink を検証した。包括的な法的適合性の保証ではない。
-Installer transaction / native lifecycle と最終 Release / ASan・UBSan 各13 suitesは通過。
-Local release assets の7 checksum も検証した。Remote 改名・CI / 公開 gate は残っており、公開 release asset はまだない。
+Installer 強化後の個別試験 / native lifecycle は通過。最新強化後の全 suite 再確認は実行中。
+最新 local release assets の7 checksum も検証した。Remote 改名・push 済みだが最新 CI / 公開 gate は残り、公開 release asset はまだない。
 
 ## Build
 
@@ -117,5 +117,5 @@ Library modification / debugging / relink の権利と対応 material を維持�
 依存の license は本体 license を自動的に選択するものではない。
 
 本体 MIT の承認待ち、P3 material の技術 gate、P4 local 改名回帰は完了。
-P5 local transaction / native lifecycle / 最終全 suite は通過。Remote / CI / publication gate は別に完了させる。
+P5 local transaction / native lifecycle は通過。最新強化後の全 suite 再確認・最新 CI / publication gate は別に完了させる。
 詳細は [third-party policy](THIRD_PARTY.ja.md) と [移行ガイド](MIGRATION.ja.md) を参照する。
