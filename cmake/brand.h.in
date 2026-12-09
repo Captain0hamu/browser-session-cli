@@ -1,0 +1,12 @@
+/* Generated from release.json by cmake -P cmake/sync_brand.cmake. */
+#ifndef BSESS_BRAND_H
+#define BSESS_BRAND_H
+
+#define BS_APP_NAME "@BS_RELEASE_NAME@"
+#define BS_LEGACY_NAME "@BS_RELEASE_LEGACY@"
+#define BSESS_VERSION "@BS_RELEASE_VERSION@"
+#define BS_ENV_PREFIX "@BS_RELEASE_ENV@"
+#define BS_RUNTIME_NAMESPACE "@BS_RELEASE_RUNTIME@"
+#define BS_REPOSITORY "@BS_RELEASE_REPOSITORY@"
+
+#endif
