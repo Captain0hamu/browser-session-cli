@@ -40,10 +40,11 @@ Secret Service:
 KWallet5/6:
 
 1. `isEnabled`、`networkWallet`、`isOpen`。
-2. 明示抽出時だけ、独自 caller `bsess` で `open`。
+2. 明示抽出時だけ、独自 caller `seshpeek` で `open`（P4 移行方針）。
 3. `hasFolder("Chrome Keys")`、`hasEntry("Chrome Safe Storage")`、
-   `readPassword`、`close(handle, false, "bsess")`。
-   ブラウザの caller identity や既存認可を借用しない。
+   `readPassword`、`close(handle, false, "seshpeek")`。
+   ブラウザの caller identity や旧 `bsess` の既存認可を借用しない。
+   旧 alias 経由でも新 caller を使う。詳細は [移行ガイド](MIGRATION.ja.md)。
 
 Doctor は step 2 の secret read / wallet open を行わない。
 稼働 service や unlocked item の存在と、鍵取得の認可成立を区別する。
@@ -74,9 +75,9 @@ nix develop -c bash -c '
   cmake --build build-native -j4
   ctest --test-dir build-native --output-on-failure
 '
-nix develop .#browsers -c python3 tests/smoke_chrome_offline.py build-native/bsess
+nix develop .#browsers -c python3 tests/smoke_chrome_offline.py build-native/seshpeek
 # ASan/UBSan build がある場合:
-nix develop .#browsers -c python3 tests/smoke_chrome_offline.py build-asan/bsess
+nix develop .#browsers -c python3 tests/smoke_chrome_offline.py build-asan/seshpeek
 ```
 
 Unit/integration tests は独立 D-Bus の合成 Secret Service / KWallet と合成 SQLite を使用。

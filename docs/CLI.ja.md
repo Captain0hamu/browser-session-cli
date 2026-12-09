@@ -1,10 +1,11 @@
 # CLI reference
 
-`bsess` は取得対象と抽出範囲を明示する native C17 CLI。
+`seshpeek` は取得対象と抽出範囲を明示する native C17 CLI（旧 entrypoint `bsess`）。
 `fetch` は情報抽出であり、HTTP 認証リクエストを送るコマンドではない。
 実機検証結果と未対応事項は `VALIDATION.ja.md` に別記する。
-この文書は P1 を含む現在の source の仕様。用途別コマンド・color / help は実装し、
-今回の回帰 gate を通過した。[UX 仕様](UX.ja.md) の受入条件と実測記録を区別する。
+P1 の用途別コマンド・color / help は実装・回帰 gate 通過済み。
+現在は0.3.0への P4 移行中で、新名の回帰完了はまだ主張しない。
+[移行方針](MIGRATION.ja.md)、[UX 仕様](UX.ja.md) と実測記録を区別する。
 
 ## Build / install
 
@@ -13,7 +14,7 @@ nix develop
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
-./build/bsess --help
+./build/seshpeek --help
 export PATH="$PWD/build:$PATH"
 ```
 
@@ -24,14 +25,14 @@ Nix package は `nix build`、実行は `nix run . -- --help`。
 ## 用途別の最短操作
 
 ```bash
-bsess tabs
-bsess urls
-bsess session https://example.test/
-bsess session --tab 1:2
-bsess session --pick
-bsess cookies --tab 1:2 --name sessionid
-bsess tabs --json
-bsess session --url https://example.test/ --json --redact
+seshpeek tabs
+seshpeek urls
+seshpeek session https://example.test/
+seshpeek session --tab 1:2
+seshpeek session --pick
+seshpeek cookies --tab 1:2 --name sessionid
+seshpeek tabs --json
+seshpeek session --url https://example.test/ --json --redact
 ```
 
 | 入口 | Scope / preset |
@@ -43,7 +44,7 @@ bsess session --url https://example.test/ --json --redact
 - これらの入口で browser を省略すると Firefox。明示 `--instance` なら検証済み manifest の browser を使う。
   明示 browser との不一致は拒否する。抽出から browser を暗黙起動しない。
 - Firefox は registry の一意な default、または一意な候補だけ自動選択する。
-  曖昧なら `bsess profiles` を見て `--profile ID_OR_PATH` を指定する。
+  曖昧なら `seshpeek profiles` を見て `--profile ID_OR_PATH` を指定する。
   Chrome offline は引き続き明示 `--profile` と URL が必要で、saved tabs は未対応。
 - `session` / `cookies` では `-f/-a/-c/-s` は不要。混在は usage error で、旧 `extract` を使用する。
   `session` は session-only lifetime filter やログイン証明ではない。
@@ -66,7 +67,7 @@ Offline `tabs` は private runtime directory（0700）内の `tab-refs.json`（0
 期限は作成から300秒。Browser・canonical profile path・device/inode から作る SHA-256 identity、
 context、ref、正式 ID、generation で束縛し、path 自体・URL・title・Cookie/token は保存しない。
 Cache 不在・期限切れ・profile/context 不一致・snapshot metadata の変更は拒否し、
-`bsess tabs` の再実行を案内する。別 snapshot の同じ index に再解決しない。
+`seshpeek tabs` の再実行を案内する。別 snapshot の同じ index に再解決しない。
 別の profile/context で `tabs` を実行した場合も、前の短 ref はそのまま使わない。
 
 `--pick` は URL / `--tab` と併用できず、`session` / `cookies` 専用。
@@ -78,7 +79,7 @@ stdin と stderr が TTY の場合だけ番号選択を stderr に表示する�
 ### Help
 
 引数なし / `--help` / `help` は用途・default・最短例中心の短い root help。
-`bsess help session` / `bsess session --help` で command の例と option registry の詳細を表示する。
+`seshpeek help session` / `seshpeek session --help` で command の例と option registry の詳細を表示する。
 共通の短縮 options は command help、旧 `-f/-a/-c/-s` は `help extract` に載せる。
 未知 command / 不足 target / 競合には診断と次の操作を示す。
 
@@ -119,9 +120,9 @@ Live では backend が返す context ID を使う。
 ### Chrome offline / OS key storage
 
 ```bash
-bsess doctor -b chrome --backend offline --profile '/path/to/profile' \
+seshpeek doctor -b chrome --backend offline --profile '/path/to/profile' \
   --key-store secret-service --format json
-bsess -b chrome --backend offline --profile '/path/to/profile' \
+seshpeek -b chrome --backend offline --profile '/path/to/profile' \
   --url 'https://example.com/' --key-store secret-service -acs --redact
 ```
 
@@ -136,7 +137,8 @@ bsess -b chrome --backend offline --profile '/path/to/profile' \
 - 接続は `DBUS_SESSION_BUS_ADDRESS` の local Unix session bus のみ。
   Service の暗黙起動、項目作成、collection/wallet の unlock はしない。
   Secret Service は default collection の `application=chrome` が一意である必要がある。
-  KWallet は `Chrome Keys` / `Chrome Safe Storage` を、caller `bsess` の通常の認可で読む。
+  KWallet は `Chrome Keys` / `Chrome Safe Storage` を、caller `seshpeek` の通常の認可で読む。
+  旧 `bsess` entrypoint でも新 caller を使い、旧 caller の許可は借用しない。
   Unlock 済みでもアプリ認可 UI が出る場合がある。必要なら通常の OS UI で認可・unlock する。
 - Doctor は metadata だけを調べ、鍵を読まず認可 UI を開始しない。
   `available` は unlocked metadata の確認で、`authorization_verified=false` のまま。
@@ -168,16 +170,16 @@ nix run .#chrome-session
 
 ```bash
 nix develop .#browsers
-./build/bsess browser launch chrome --temporary --format json
-./build/bsess browser launch firefox --temporary --format json
+./build/seshpeek browser launch chrome --temporary --format json
+./build/seshpeek browser launch firefox --temporary --format json
 ```
 
 起動結果の instance ID を `INSTANCE_ID` へ指定する。
 
 ```bash
-bsess tabs -b chrome --instance 'INSTANCE_ID' --format json
-bsess -b chrome --instance 'INSTANCE_ID' --tab 'TAB_ID' -sf
-bsess browser stop -b chrome --instance 'INSTANCE_ID' --format json
+seshpeek tabs -b chrome --instance 'INSTANCE_ID' --format json
+seshpeek -b chrome --instance 'INSTANCE_ID' --tab 'TAB_ID' -sf
+seshpeek browser stop -b chrome --instance 'INSTANCE_ID' --format json
 ```
 
 テスト用に `--headless`、起動先として明示した `--url http://127.0.0.1:PORT/`、
@@ -194,11 +196,11 @@ Nix store 内の package を即時消去するという意味ではない。
 ## 出力
 
 ```bash
-bsess -b firefox --profile '/path/to/profile' --url 'https://example.com/' -acs --redact
-bsess -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac --format json
-bsess -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac --format ndjson
+seshpeek -b firefox --profile '/path/to/profile' --url 'https://example.com/' -acs --redact
+seshpeek -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac --format json
+seshpeek -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac --format ndjson
 mkdir -p -m 700 exports
-bsess -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac --format json --output ./exports/cookies.json
+seshpeek -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac --format json --output ./exports/cookies.json
 ```
 
 - stdout は data、stderr は診断。
@@ -230,6 +232,7 @@ bsess -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac -
 
 Managed instance / metadata cache は private runtime を使う。
 非空 `XDG_RUNTIME_DIR` が最優先で、owned private directory 内の `bsess` を使用する。
+0.3.xは旧 entrypoint と意図的に共有し、running instances / short refs を改名で移動しない。
 省略時は `TMPDIR`（未設定なら `/tmp`）内の `bsess-UID`。
 Base は absolute な owned / root-owned directory とし、共有書込可能なら sticky bit が必要。
 不正な設定・最終 symlink・unsafe child は拒否し、別の場所へ黙って fallback しない。
@@ -240,8 +243,8 @@ Tests / smoke は環境の `TMPDIR` を使い、開発用固定 directory を要
 
 Default は `data/auth-patterns.json` から build 時に生成して executable に内蔵する。
 相対 share directory / install prefix / source checkout の file は暗黙に読まない。
-Install 先の `share/bsess/auth-patterns.json` は参照・明示 override 用にも残すが、default の実行要件ではない。
-`--patterns FILE`、次に `BSESS_PATTERNS` の順で汎用 pattern DB を明示できる。
+Install する pattern data は参照・明示 override 用で、default の実行要件ではない。
+`--patterns FILE`、`SESHPEEK_PATTERNS`、未設定時の旧 `BSESS_PATTERNS` の順で汎用 pattern DB を明示できる。
 明示 file が不在・不正なら error とし、内蔵 default へ黙って fallback しない。
 Rule は data であり、code/shell を実行しない。
 Site-specific rule engine は未採用なので実装対象外。
@@ -249,9 +252,9 @@ Site-specific rule engine は未採用なので実装対象外。
 ## 補完
 
 ```bash
-source <(bsess completion bash)
-source <(bsess completion zsh)
-bsess completion fish | source
+source <(seshpeek completion bash)
+source <(seshpeek completion zsh)
+seshpeek completion fish | source
 ```
 
 Commands、options と enum は parser / help と共有する registry を参照する。
@@ -279,4 +282,4 @@ path / URL / title / 値を候補に出さない。短 ref の束縛 cache と�
 tab navigate/close、常駐 broker は提供しない。
 手動 checker の検証操作を CLI の提供機能と混同しない。
 今後の採用範囲・順序は [ROADMAP](ROADMAP.ja.md)、次回の実装範囲は
-[GOAL_PROMPT](GOAL_PROMPT.ja.md) と [UX](UX.ja.md) を参照する。
+[GOAL_REMAINING](GOAL_REMAINING.ja.md) を参照する。完了した P1 の仕様は [UX](UX.ja.md)。

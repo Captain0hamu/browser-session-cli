@@ -6,7 +6,8 @@ Status: P1 を含む source 構成の説明。P1 の今回の回帰 gate は通�
 
 ## 現在地
 
-- Native C17 / `bsess`。現在の配布名は暫定名として維持する。
+- Native C17 / 正式名 `seshpeek`、legacy entrypoint `bsess` への P4 移行中。
+  [release.json](../release.json) を名前・version の正とし、互換方針は [MIGRATION](MIGRATION.ja.md)。
 - 実測環境は Linux/NixOS x86_64。macOS・他 architecture の対応完了とは扱わない。
 - Firefox offline / managed live、Google Chrome managed live / 条件付き offline を持つ。
 - CMake/Ninja と pinned Nix flake、Bash/Zsh/Fish completion、合成 tests を持つ。

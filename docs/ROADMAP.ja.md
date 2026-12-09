@@ -1,7 +1,7 @@
 # 開発順序と完了 gate
 
 Status: 採用した方向と段階分け。全項目を次の一回の loop へ入れる依頼ではない。
-現在の名前は `bsess` / `browser-session-cli`。P1 は完了し、ユーザーの追加依頼により
+正式名は `seshpeek`（旧名 `bsess`）。P4 移行中で remote はまだ `browser-session-cli`。P1 は完了し、ユーザーの追加依頼により
 active goal は [P2〜P5 の継続](GOAL_REMAINING.ja.md) に移行した。
 
 ## 優先順位と依存関係
@@ -89,7 +89,7 @@ native OS key storage の適用範囲、cleanup、明確な unsupported state �
 **状態: Linux x86_64 static candidate を実装・runtime 検証。配布 gate は未完了。**
 Default rules を内蔵し、pinned musl/static libraries の `.#portable` candidate を build した。
 Nix store / project source がない Debian でも offline / actual browser / keyring を確認した。
-本体 license が未選定で、static transitive notices / LGPL の source・relink 材料を含む配布条件は未確定。
+本体 MIT は承認済み。Static transitive notices / LGPL の source・relink 材料の最終 gate は作業中。
 公開・配布可能な完成 artifact とは扱わない。
 
 **依存:** P1 の操作が安定し、少なくとも配布対象 target の P2 が成立していること。
@@ -127,13 +127,17 @@ help、default data、合成 offline fixture、適用可能な live/key service 
 
 ## P4 — Tool / repo の branding と一貫した移行
 
-**状態: 未実装・未検証。** Executable / repository は `bsess` / `browser-session-cli` のまま。
+**状態: 実装中・回帰 gate 未完了。** 正式名 `seshpeek`、legacy `bsess`、version0.3.0。
+定義元は [release.json](../release.json)、互換方針は [MIGRATION](MIGRATION.ja.md)。
+Remote は `Captain0hamu/browser-session-cli` のままで、予定先 `Captain0hamu/seshpeek` への改名・公開は未実施。
 
 **依存:** 配布できる target / artifact の構成が分かり、日常 UX が完成していること。
 Installer の release URLs を固定する前に行う。
 
 - 短く発音・入力しやすく、用途を連想できる名前を候補化し、
-  CLI / package / repo 名の衝突を調べて選ぶ。現在は新名を仮決定しない。
+  CLI / package / repo 名の衝突を調べて選ぶ。今回 `seshpeek` を選定した。
+  2026-12-09 の read-only 調査は GitHub repository 完全名検索0件、PyPI/npm404。
+  全サービスでの一意性や商標権を保証する調査ではない。
 - 正式名・repo slug・executable・help / version・completion・data / config / cache paths・
   env vars・CMake/Nix・CI・manual / README / links を一覧にして整合させる。
 - 旧 `bsess` entrypoint / env vars / paths の互換 alias・移行期間を定義する。
@@ -149,7 +153,8 @@ Installer の release URLs を固定する前に行う。
 
 ## P5 — Installer・release・公開 repo を配布向けに整える
 
-**状態: 未実装・未検証。** 現在の開発用 build / install 手順と公開 installer / release gate は別。
+**状態: 実装中・公開 gate 未完了。** 現在の開発用 build / install 手順と公開 installer / release gate は別。
+公開 release asset はまだなく、作業中の installer を公開・検証済みと扱わない。
 
 **依存:** P3 の検証済み artifacts と P4 の正式名。Installer は binary の非互換を修復するものではない。
 

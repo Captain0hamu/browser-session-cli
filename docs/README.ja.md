@@ -1,6 +1,7 @@
 # 開発資料の入口
 
-更新: 2026-12-09。現在の executable は `bsess`、repo 名は `browser-session-cli`。
+更新: 2026-12-09。正式名 `seshpeek` / legacy `bsess`、version0.3.0への移行作業中。
+名前・version の正は [release.json](../release.json)。Remote はまだ `Captain0hamu/browser-session-cli`。
 P1 の用途別 CLI / help / terminal UX は実装し、今回の回帰 gate を通過した。
 実測結果は [VALIDATION](VALIDATION.ja.md) の記録に限る。追加依頼により P2〜P5 の継続作業へ進んだ。
 
@@ -8,7 +9,8 @@ P1 の用途別 CLI / help / terminal UX は実装し、今回の回帰 gate を
 
 **[GOAL_REMAINING.ja.md](GOAL_REMAINING.ja.md) が追加依頼後の active goal。**
 P2 → P3 → P4 → P5 の gate を順に検証する。P1 の互換性・既存差分は維持する。
-未選定の license / 正式名や実機未検証の target を、完了した扱いにはしない。
+本体 MIT と正式名は決定済み。P3 配布 material、P4 移行検証、P5 installer / 公開 gate は作業中。
+実機未検証の target や未公開 artifact を、対応・公開済みと扱わない。
 
 読む順:
 
@@ -17,7 +19,8 @@ P2 → P3 → P4 → P5 の gate を順に検証する。P1 の互換性・既�
 3. [P1 UX 仕様・受入条件](UX.ja.md)
 4. [段階・優先度・完了 gate](ROADMAP.ja.md)
 5. [実測済みの検証記録](VALIDATION.ja.md)
-6. [Active goal 本文](GOAL_PROMPT.ja.md)
+6. [Active goal 本文](GOAL_REMAINING.ja.md)
+7. [正式名への移行と互換方針](MIGRATION.ja.md)
 
 ## 資料の役割
 
@@ -33,17 +36,20 @@ P2 → P3 → P4 → P5 の gate を順に検証する。P1 の互換性・既�
 | [VALIDATION](VALIDATION.ja.md) | Build / tests / browser / 限定的な実サイト確認の実測 |
 | [PORTABILITY](PORTABILITY.ja.md) | 現在の Linux 依存、未対応 OS、友人端末試験の注意 |
 | [DISTRIBUTION](DISTRIBUTION.ja.md) | P3 static candidate の測定、再現 build、runtime / license gate |
+| [MIGRATION](MIGRATION.ja.md) | P4 の正式名・旧名互換・環境変数・runtime・KWallet 認可 |
+| [THIRD_PARTY](THIRD_PARTY.ja.md) | 本体 MIT と依存 notices / source / relink 材料の配布方針 |
+| [SECURITY](../SECURITY.md) | 秘密を含めない脆弱性報告の案内 |
 | [CHROME_OFFLINE](CHROME_OFFLINE.ja.md) | 現行 provider / ciphertext の根拠と再現 |
 | [BENCHMARK](BENCHMARK.ja.md) | 合成 fixture による性能計測手順 |
 
 ## P1 の入口
 
 ```text
-bsess tabs
-bsess urls
-bsess session https://example.test/
-bsess cookies --tab 1:2 --name sessionid
-bsess session --pick
+seshpeek tabs
+seshpeek urls
+seshpeek session https://example.test/
+seshpeek cookies --tab 1:2 --name sessionid
+seshpeek session --pick
 ```
 
 Firefox / 一意な profile が default。曖昧さは error にし、`--profile` で選ぶ。

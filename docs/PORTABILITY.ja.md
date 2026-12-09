@@ -1,6 +1,6 @@
 # 移植性と配布試験
 
-更新: 2026-12-09。P1 完了後の [継続 goal](GOAL_REMAINING.ja.md) で P2 を進めている。
+更新: 2026-12-09。P1 / P2 gate 通過後の [継続 goal](GOAL_REMAINING.ja.md) で P3〜P5 を進めている。
 実測は [VALIDATION](VALIDATION.ja.md)、段階の gate は [ROADMAP](ROADMAP.ja.md) を参照する。
 Native C17 は OS 非依存の保証ではなく、対象ごとの adapter と runtime 検証が必要。
 
@@ -69,9 +69,9 @@ executable 単体を別端末にコピーして動く配布 artifact ではな�
 Native Debian build の成功も、依存 library がない端末へ同じ ELF を配布できる保証ではない。
 P3 candidate は rule DB を内蔵し、musl/static libraries による単一 executable を build した。
 Nix store / source 不在 Debian での移設・実 browser / keyring も検証した。
-ただし dependency 由来の store 文字列は残り、app license / 全 transitive notices /
+ただし dependency 由来の store 文字列は残り、全 transitive notices /
 LGPL の source・relink 材料を含む配布 gate は未完了。通常の Nix package と candidate は別物。
-本体 license は未選定。未選定のまま配布条件を確定・公開しない。
+本体 [MIT](../LICENSE) は承認済み。依存の配布 material の照合完了を先取りして公開しない。
 
 ## 未対応・未検証
 

@@ -1,8 +1,9 @@
 # P3: Linux x86_64 配布 candidate
 
 状態: **技術 candidate は build / runtime 検証済み。公開・配布 gate は未完了。**
-本体 license を無断で選んでおらず、static transitive dependency の全 notices と LGPL の
-source / relink 材料を含む配布条件は未確定。現段階で release asset を公開しない。
+本体 [MIT](../LICENSE) は明示承認済み。Static transitive dependency の全 notices と LGPL の
+source / relink 材料を整備中で、新 material の検証 gate は未完了。現段階で release asset を公開しない。
+以下のサイズ・hash・runtime 測定は改名前の `bsess` candidate の記録で、0.3.0の測定ではない。
 
 ## Build
 
@@ -81,5 +82,6 @@ build flags と配布物を対応付ける。
 Library modification / debugging / relink の権利と対応 material を維持する必要がある。
 依存の license は本体 license を自動的に選択するものではない。
 
-**ユーザー判断が必要:** 本体 license。ROADMAP の指定に従い、確認前に LICENSE を追加しない。
-その後に配布 material を確定し、P4 の正式名・P5 の asset / installer / publication gate へ進む。
+本体 MIT の承認待ちは解消済み。配布 material を確定し、新しい artifact と照合してから
+P4 の改名回帰・P5 の asset / installer / publication gate を完了させる。
+詳細は [third-party policy](THIRD_PARTY.ja.md) と [移行ガイド](MIGRATION.ja.md) を参照する。

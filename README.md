@@ -1,9 +1,14 @@
-# browser-session-cli
+# seshpeek
 
 Firefox と Google Chrome の browser session を CLI から調査する、
-Linux/NixOS 向け native C17 ツール `bsess` です。
+Linux/NixOS 向け native C17 ツール `seshpeek` です（旧名 `bsess`）。
 Cookie records と認証・CSRF の関連候補を、URL/tab/context に限定して出力します。
 HTTP の認証付き操作は行いません。Browser 制御は専用 instance の起動・終了までです。
+
+**現在は0.3.0への移行作業中で、公開 release / installer の配布開始を示すものではありません。**
+正式名・version・配布 target の定義は [release.json](release.json)。本体は [MIT](LICENSE) です。
+旧名互換、環境変数、runtime の維持方針は [移行ガイド](docs/MIGRATION.ja.md) を参照してください。
+Remote repository はまだ `Captain0hamu/browser-session-cli` で、`Captain0hamu/seshpeek` は移行先です。
 
 ## Build / test
 
@@ -12,7 +17,7 @@ nix develop
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
-./build/bsess --help
+./build/seshpeek --help
 ```
 
 Nix package は `nix build`、実行は `nix run . -- --help`。
@@ -21,18 +26,18 @@ Nix package は `nix build`、実行は `nix run . -- --help`。
 ## CLI
 
 ```bash
-./build/bsess tabs
-./build/bsess urls
-./build/bsess session https://example.test/
-./build/bsess session --tab 1:2
-./build/bsess session --pick
-./build/bsess cookies --tab 1:2 --name sessionid
-./build/bsess tabs --json
-./build/bsess session --url https://example.test/ --json --redact
+./build/seshpeek tabs
+./build/seshpeek urls
+./build/seshpeek session https://example.test/
+./build/seshpeek session --tab 1:2
+./build/seshpeek session --pick
+./build/seshpeek cookies --tab 1:2 --name sessionid
+./build/seshpeek tabs --json
+./build/seshpeek session --url https://example.test/ --json --redact
 ```
 
 新しい入口の browser 省略時は Firefox。一意な default/profile だけを自動選択し、
-曖昧なら `bsess profiles` で確認して `--profile` を指定します。
+曖昧なら `seshpeek profiles` で確認して `--profile` を指定します。
 明示 `--instance` では検証済み managed manifest の browser を使用します。
 `session` は候補 bundle、`cookies` は選択 URL/context の全 Cookie records です。
 追加の `-f/-a/-c/-s` は不要で、混在は error。Target 不足も error になり、全サイト取得には進みません。
@@ -47,7 +52,7 @@ Cancel/EOF/非 TTY では値を出しません。`--name` は完全一致で、s
 NDJSON は配列全体を一行で出します。既存 machine schema / exit categories は維持します。
 `--color auto|always|never` の auto は TTY・非空 `NO_COLOR`・`TERM=dumb` を尊重します。
 JSON/NDJSON、`urls`、出力 file は `always` でも ANSI-free です。
-Root help は最短用途を示し、`bsess help session` / `bsess session --help` に短縮 option を含む詳細を載せます。
+Root help は最短用途を示し、`seshpeek help session` / `seshpeek session --help` に短縮 option を含む詳細を載せます。
 
 旧 flag-only / `extract` と以下の短縮 flags も引き続き使用できます。
 
@@ -65,7 +70,7 @@ Root help は最短用途を示し、`bsess help session` / `bsess session --hel
 ## 補完
 
 ```bash
-source <(./build/bsess completion bash)
+source <(./build/seshpeek completion bash)
 ```
 
 Bash/Zsh/Fish に対応する生成器を同じ option registry から提供します。
@@ -98,8 +103,8 @@ Nix の一時利用は package を system/profile へ常設しない意味で、
 明示した profile と URL の保存済み Cookie を、通常の OS key storage API で読み取ります。
 
 ```bash
-./build/bsess doctor -b chrome --backend offline --profile '/path/to/profile' --key-store secret-service --format json
-./build/bsess -b chrome --backend offline --profile '/path/to/profile' \
+./build/seshpeek doctor -b chrome --backend offline --profile '/path/to/profile' --key-store secret-service --format json
+./build/seshpeek -b chrome --backend offline --profile '/path/to/profile' \
   --url 'https://example.com/' --key-store secret-service -ac --redact
 ```
 
@@ -114,10 +119,10 @@ Secret Service と KWallet5/6 の既存・unlock 済み項目を対象としま�
 
 ```bash
 nix develop .#browsers
-python3 tests/smoke_live.py ./build/bsess --browser firefox
-python3 tests/smoke_live.py ./build/bsess --browser chrome
-python3 tests/smoke_chrome_offline.py ./build/bsess
-python3 tests/benchmark.py ./build/bsess --rows 10000 --rounds 20
+python3 tests/smoke_live.py ./build/seshpeek --browser firefox
+python3 tests/smoke_live.py ./build/seshpeek --browser chrome
+python3 tests/smoke_chrome_offline.py ./build/seshpeek
+python3 tests/benchmark.py ./build/seshpeek --rows 10000 --rounds 20
 ```
 
 実機 smoke は loopback fixture と専用 headless browser を使い、既存ユーザー session を使いません。
@@ -128,8 +133,9 @@ GitHub での読み取り・別 Firefox への限定復元の結果と手順は
 友人の端末では、まず [OS/CPU 対応表](docs/PORTABILITY.ja.md) と synthetic tests を確認してください。
 現行版は macOS 未対応で、Nix build の executable 単体コピーによる配布にも対応していません。
 別 target の Linux static candidate は `sh tools/build-portable.sh` で build できます。
-単体移設と実 browser/keyring は検証済みですが、license / notices / relink material の
-配布 gate は未完了です。[配布 candidate](docs/DISTRIBUTION.ja.md) を参照してください。
+改名前 candidate の単体移設と実 browser/keyring は検証済みですが、notices / relink material の
+配布 gate は未完了です。本体 MIT は承認済みですが、依存 material の最終照合は別 gate です。
+[配布 candidate](docs/DISTRIBUTION.ja.md) を参照してください。
 
 ## 資料
 
@@ -141,12 +147,15 @@ GitHub での読み取り・別 Firefox への限定復元の結果と手順は
 | [Chrome offline](docs/CHROME_OFFLINE.ja.md) | OS key storage、暗号形式、session 再利用検証 |
 | [検証記録](docs/VALIDATION.ja.md) | Tests、実 browser smoke、未対応事項 |
 | [移植性・配布試験](docs/PORTABILITY.ja.md) | Linux/NixOS/macOS の制限、端末別対応状況、安全な診断共有 |
-| [配布 candidate](docs/DISTRIBUTION.ja.md) | P3 static build、runtime requirements、配布 gate と未選定 license |
+| [配布 candidate](docs/DISTRIBUTION.ja.md) | P3 static build、runtime requirements、依存 material の配布 gate |
+| [移行ガイド](docs/MIGRATION.ja.md) | seshpeek / bsess、環境変数と shared runtime、KWallet 認可 |
+| [Security reporting](SECURITY.md) | 秘密情報を含めない脆弱性報告 |
+| [Third-party policy](docs/THIRD_PARTY.ja.md) | 本体 MIT と依存 license / source / relink 条件の区別 |
 | [Benchmark](docs/BENCHMARK.ja.md) | Synthetic fixture による再現手順と制約 |
 | [現行構成・契約](docs/DESIGN.ja.md) | Architecture と維持する scope / backend / output 契約 |
 | [P1 UX 仕様](docs/UX.ja.md) | 実装した簡略操作、help、color、選択と回帰 gate |
 | [Roadmap](docs/ROADMAP.ja.md) | UX → OS 別実装 → 配布 binary → 改名 → installer の gate |
-| [Active Goal prompt](docs/GOAL_PROMPT.ja.md) | P1 UX の実装範囲・完了条件 |
+| [Active Goal](docs/GOAL_REMAINING.ja.md) | P2〜P5 の継続範囲・未完了 gate |
 
 ## データの取り扱い
 
@@ -162,7 +171,8 @@ P1 の CLI / help / terminal UX は実装し、今回の Release / ASan・UBSan�
 実 Bash/Zsh/Fish、専用 Firefox / 実 Google Chrome の回帰 gate を通過しました。
 検証済みの範囲は [検証記録](docs/VALIDATION.ja.md) の実測だけを参照してください。
 追加依頼により P2a と Linux x86_64 の NixOS / native Debian gate を通過しました。
-P3 は static candidate の技術検証まで進み、未選定の本体 license と配布 material の gate が残ります。
-P4 改名 → P5 installer / release は、その確定後に順に進めます。
+P3 は static candidate の技術検証まで進み、本体 MIT を採用しました。配布 material の gate は作業中です。
+P4 は正式名 `seshpeek` / legacy `bsess` の移行を実装中、P5 installer / release も作業中です。
+現行版の build / tests と公開 gate の成功は、完了した実測だけを記録します。
 資料の入口は [docs/README.ja.md](docs/README.ja.md)、
 Active goal 本文は [docs/GOAL_REMAINING.ja.md](docs/GOAL_REMAINING.ja.md)。
