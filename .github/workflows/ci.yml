@@ -17,7 +17,9 @@ jobs:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - name: Prepare owned temporary directory
         run: |
-          work=$(mktemp -d "$RUNNER_TEMP/seshpeek-native.XXXXXX")
+          # Private D-Bus sockets nest below TMPDIR and must fit Linux sun_path.
+          # Use a short absolute template, independent of inherited temp paths.
+          work=$(mktemp -d /tmp/sp.XXXXXXXX)
           chmod 700 "$work"
           echo "TMPDIR=$work" >> "$GITHUB_ENV"
       - name: Release tests
@@ -43,6 +45,16 @@ jobs:
           python3 tools/audit-source.py
       - name: Pinned native package
         run: nix build
+      - name: Clean owned native temporary directory
+        if: always()
+        run: |
+          case "${TMPDIR:-}" in
+            /tmp/sp.????????)
+              if [ -d "$TMPDIR" ] && [ ! -L "$TMPDIR" ] && [ -O "$TMPDIR" ]; then
+                rm -rf -- "$TMPDIR"
+              fi
+              ;;
+          esac
   portable:
     runs-on: ubuntu-latest
     steps:
