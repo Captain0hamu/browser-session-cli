@@ -91,17 +91,27 @@ def main():
         install("--rollback")
         check_version(version)
         run("python3", ROOT / "tests" / "test_cli.py", prefix / "bin" / name)
+        stable_lock = prefix / "share" / f".{name}-installer.lock"
+        lock_identity = (stable_lock.stat().st_dev, stable_lock.stat().st_ino)
         install("--uninstall")
         for executable in (name, legacy):
             assert not (prefix / "bin" / executable).exists()
             assert not (prefix / "bin" / executable).is_symlink()
         assert not (prefix / "share" / name).exists()
+        assert (stable_lock.stat().st_dev, stable_lock.stat().st_ino) == lock_identity
+        install("--artifact-dir", assets)
+        check_version(version)
+        assert (stable_lock.stat().st_dev, stable_lock.stat().st_ino) == lock_identity
+        install("--uninstall")
+        assert not (prefix / "share" / name).exists()
+        assert (stable_lock.stat().st_dev, stable_lock.stat().st_ino) == lock_identity
         for sentinel in sentinels:
             assert sentinel.read_text() == "SYNTHETIC UNOWNED FILE\n"
         assert len(cli_counts) == 2 and cli_counts[0] == cli_counts[1] and cli_counts[0] > 0
         print(json.dumps({"native_install": "PASS", "aliases": "PASS", "cli_tests_each": cli_counts[0],
                           "test_only_native_upgrade": "PASS", "rollback": "PASS",
-                          "owned_uninstall": "PASS", "foreign_files_preserved": "PASS"}))
+                          "owned_uninstall": "PASS", "foreign_files_preserved": "PASS",
+                          "reinstall_with_stable_lock": "PASS"}))
 
 
 if __name__ == "__main__":
