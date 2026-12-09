@@ -9,7 +9,7 @@ if [ "${1:-}" = --inside ]; then
     export TMPDIR=/work/tmp
     cp -a /src/CMakeLists.txt /src/release.json /src/LICENSE /src/flake.nix /src/flake.lock \
         /src/install.sh /src/install.sh.in /src/src /src/include /src/data /src/tests \
-        /src/cmake /src/tools /work/source/
+        /src/cmake /src/tools /src/.github /work/source/
     (cd /work/source && find . -type f -print0 | sort -z | xargs -0 sha256sum) > /logs/source-sha256.txt
     dpkg-query -W -f='${binary:Package}=${Version}\n' > /logs/packages.txt
     {
