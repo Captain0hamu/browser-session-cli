@@ -22,7 +22,7 @@
 #define PROPERTIES_API "org.freedesktop.DBus.Properties"
 #define WALLET_API "org.kde.KWallet"
 #define CHROME_APP "chrome"
-#define KEY_CALLER "bsess"
+#define KEY_CALLER BS_APP_NAME
 #define CHROME_FOLDER "Chrome Keys"
 #define CHROME_KEY "Chrome Safe Storage"
 
@@ -266,7 +266,7 @@ static bool context_start(key_context *c, const bs_options *o)
     g_mutex_init(&c->mutex);
     g_cond_init(&c->cond);
     GError *error = NULL;
-    c->timer = g_thread_try_new("bsess-key-deadline", deadline_thread, c, &error);
+    c->timer = g_thread_try_new(BS_APP_NAME "-key-deadline", deadline_thread, c, &error);
     if (!c->timer) {
         g_clear_error(&error);
         return key_fail(c, BS_IO, "error", "cannot-start-deadline-timer");
@@ -548,7 +548,7 @@ static bool kwallet(key_context *c, bs_secret *secret)
     }
     /*
      * Chrome's upstream product_name is "Chrome". This tool deliberately uses
-     * its own authorization identity, "bsess", never Chrome's existing grant.
+     * its own canonical application identity, never Chrome's existing grant.
      * Only explicit extraction opens a handle on an already-open wallet.
      * The service may display its normal application authorization dialog;
      * the check/open race cannot be made atomic through this normal API.

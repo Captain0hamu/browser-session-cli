@@ -4,6 +4,7 @@
   outputs = { self, nixpkgs }:
     let
       system = "x86_64-linux";
+      release = builtins.fromJSON (builtins.readFile ./release.json);
       pkgs = import nixpkgs {
         inherit system;
         config.allowUnfreePredicate = p:
@@ -22,14 +23,14 @@
             name == "result" || pkgs.lib.hasPrefix "result-" name);
       };
       package = pkgs.stdenv.mkDerivation {
-        pname = "bsess";
-        version = "0.2.0";
+        pname = release.name;
+        version = release.version;
         src = source;
         nativeBuildInputs = native ++ [ pkgs.makeWrapper ];
         buildInputs = libraries;
         cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
         postInstall = ''
-          wrapProgram $out/bin/bsess \
+          wrapProgram $out/bin/${release.name} \
             --set-default BSESS_FIREFOX_BINARY ${pkgs.firefox}/bin/firefox \
             --set-default BSESS_GECKODRIVER_BINARY ${pkgs.geckodriver}/bin/geckodriver
         '';
@@ -37,46 +38,52 @@
       static = pkgs.pkgsStatic;
       portableCurl = static.curl.override { websocketSupport = true; };
       portable = static.stdenv.mkDerivation {
-        pname = "bsess-portable";
-        version = "0.2.0";
+        pname = "${release.name}-portable";
+        version = release.version;
         src = source;
-        nativeBuildInputs = native;
+        nativeBuildInputs = native ++ [ pkgs.python3 ];
         buildInputs = (with static; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [ portableCurl ];
         cmakeFlags = [
           "-DBUILD_TESTING=OFF"
           "-DBSESS_STATIC_LINK=ON"
+          "-DBSESS_PORTABLE_MATERIALS=ON"
+          "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
           "-DCMAKE_SKIP_RPATH=ON"
           "-DCMAKE_EXE_LINKER_FLAGS=-static"
         ];
+        # Keep application .o files intact for LGPL replacement/relinking.
+        dontStrip = true;
         # No wrapper or compiled-in browser/store path in the portable candidate.
-        # Redistribution remains gated on application license and full notices.
       };
     in {
-      packages.${system} = { default = package; bsess = package; inherit portable; };
+      packages.${system} = { default = package; ${release.legacy_name} = package;
+        ${release.name} = package; inherit portable;
+        portable-linker = static.binutils-unwrapped;
+      };
       apps.${system} = {
         default = {
           type = "app";
-          program = "${package}/bin/bsess";
+          program = "${package}/bin/${release.name}";
           meta.description = "Scoped native browser-session inspection";
         };
         chrome-session = {
           type = "app";
           meta.description = "Temporary managed Google Chrome session";
-          program = "${pkgs.writeShellScript "bsess-chrome-session" ''
+          program = "${pkgs.writeShellScript "${release.name}-chrome-session" ''
             export BSESS_CHROME_BINARY=${pkgs.google-chrome}/bin/google-chrome-stable
-            exec ${package}/bin/bsess browser launch chrome --temporary "$@"
+            exec ${package}/bin/${release.name} browser launch chrome --temporary "$@"
           ''}";
         };
       };
       devShells.${system} = {
         default = pkgs.mkShell {
-          packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [ dbus gobject-introspection gnome-keyring zsh fish clang-tools geckodriver ]);
+          packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [ bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools geckodriver ]);
           BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
           BSESS_TEST_PYTHON = "${testPython}/bin/python3";
         };
         browsers = pkgs.mkShell {
           packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [
-            dbus gobject-introspection gnome-keyring zsh fish clang-tools firefox geckodriver google-chrome
+            bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools firefox geckodriver google-chrome
           ]);
           BSESS_CHROME_BINARY = "${pkgs.google-chrome}/bin/google-chrome-stable";
           BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";

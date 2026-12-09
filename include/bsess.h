@@ -1,12 +1,13 @@
 #ifndef BSESS_H
 #define BSESS_H
 
+#include "bsess_brand.h"
+
 #include <jansson.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
 
-#define BSESS_VERSION "0.2.0"
 #define BS_LIMIT (64u * 1024u * 1024u)
 enum {
     BS_USAGE = 2,
@@ -51,6 +52,8 @@ json_t *bs_read_json(const char *path, bs_error *e);
 bool bs_write_new(const char *path, const char *data, size_t size, bs_error *e);
 char *bs_runtime_root(bs_error *e);
 const char *bs_str(const json_t *o, const char *key);
+/* New environment names take precedence; BSESS_* remains a compatibility alias. */
+const char *bs_env(const char *suffix);
 
 /* All returned JSON and strings belong to the caller. Error returns are NULL.
  * Cookie keys: name,value,domain,host_only,path,expires,secure,http_only,

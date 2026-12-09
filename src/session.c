@@ -31,7 +31,7 @@ static json_t *rules_load(const bs_options *o, bs_error *e)
 {
     const char *path = o->patterns;
     if (!path)
-        path = getenv("BSESS_PATTERNS");
+        path = bs_env("PATTERNS");
     json_t *rules;
     if (path)
         rules = bs_read_json(path, e);

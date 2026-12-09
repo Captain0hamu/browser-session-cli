@@ -7,7 +7,9 @@ if [ "${1:-}" = --inside ]; then
     mkdir -p /work/source /work/tmp
     chmod 700 /work/tmp
     export TMPDIR=/work/tmp
-    cp -a /src/CMakeLists.txt /src/src /src/include /src/data /src/tests /src/cmake /work/source/
+    cp -a /src/CMakeLists.txt /src/release.json /src/LICENSE /src/flake.nix /src/flake.lock \
+        /src/install.sh /src/install.sh.in /src/src /src/include /src/data /src/tests \
+        /src/cmake /src/tools /work/source/
     (cd /work/source && find . -type f -print0 | sort -z | xargs -0 sha256sum) > /logs/source-sha256.txt
     dpkg-query -W -f='${binary:Package}=${Version}\n' > /logs/packages.txt
     {
@@ -59,14 +61,14 @@ EOF
             -DCMAKE_BUILD_TYPE="$build_type" -DBSESS_SANITIZE="$sanitize" \
             && run_logged "$mode-build" cmake --build "$build" -j4; then
             {
-                readelf -l "$build/bsess"
-                readelf -d "$build/bsess"
-                ldd "$build/bsess"
+                readelf -l "$build/seshpeek"
+                readelf -d "$build/seshpeek"
+                ldd "$build/seshpeek"
             } > "/logs/$mode-elf.txt" 2>&1
             run_logged "$mode-ctest" ctest --test-dir "$build" --verbose --output-on-failure || :
-            run_logged "$mode-firefox" python3 /work/source/tests/smoke_live.py "$build/bsess" --browser firefox || :
-            run_logged "$mode-chrome" python3 /work/source/tests/smoke_live.py "$build/bsess" --browser chrome || :
-            run_logged "$mode-keyring" python3 /work/source/tests/smoke_chrome_offline.py "$build/bsess" || :
+            run_logged "$mode-firefox" python3 /work/source/tests/smoke_live.py "$build/seshpeek" --browser firefox || :
+            run_logged "$mode-chrome" python3 /work/source/tests/smoke_live.py "$build/seshpeek" --browser chrome || :
+            run_logged "$mode-keyring" python3 /work/source/tests/smoke_chrome_offline.py "$build/seshpeek" || :
         fi
     done
     exit "$failed"

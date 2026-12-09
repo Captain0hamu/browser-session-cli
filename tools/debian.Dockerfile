@@ -3,7 +3,7 @@ FROM debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b4
 ENV DEBIAN_FRONTEND=noninteractive
 COPY google-chrome.deb /tmp/google-chrome.deb
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake ninja-build pkg-config ca-certificates \
+    build-essential cmake ninja-build pkg-config ca-certificates git \
     libsqlite3-dev liblz4-dev libjansson-dev libcurl4-openssl-dev \
     libssl-dev libglib2.0-dev python3 python3-gi python3-cryptography \
     gir1.2-glib-2.0 dbus dbus-x11 gnome-keyring bash zsh fish firefox-esr \

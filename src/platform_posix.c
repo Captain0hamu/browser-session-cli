@@ -141,9 +141,9 @@ int bs_runtime_open(bool create, char **path, bs_error *e)
     }
     char name[64];
     if (xdg)
-        strcpy(name, "bsess");
+        strcpy(name, BS_RUNTIME_NAMESPACE);
     else
-        snprintf(name, sizeof name, "bsess-%lu", (unsigned long)geteuid());
+        snprintf(name, sizeof name, BS_RUNTIME_NAMESPACE "-%lu", (unsigned long)geteuid());
     if (create && mkdirat(parent, name, 0700) && errno != EEXIST) {
         close(parent);
         bs_fail(e, BS_IO, "Cannot create runtime directory");

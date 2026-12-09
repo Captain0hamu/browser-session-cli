@@ -1427,8 +1427,8 @@ static bool google_chrome_binary(const char *binary, double deadline, bs_error *
     if (!exited || !WIFEXITED(status) || WEXITSTATUS(status) ||
         strncmp(version, "Google Chrome ", 14)) {
         bs_fail(e, cancelled ? BS_BUSY : BS_UNSUPPORTED,
-                "Expected an actual Google Chrome executable (--version); set --binary or "
-                "BSESS_CHROME_BINARY, not Chromium");
+                "Expected an actual Google Chrome executable (--version); set --binary "
+                "or " BS_ENV_PREFIX "_CHROME_BINARY, not Chromium");
         return false;
     }
     return true;
@@ -1461,7 +1461,7 @@ json_t *bs_browser_launch(const bs_options *o, bs_error *e)
     }
     const char *binary = o->binary;
     if (!binary || !*binary)
-        binary = getenv(chrome ? "BSESS_CHROME_BINARY" : "BSESS_FIREFOX_BINARY");
+        binary = bs_env(chrome ? "CHROME_BINARY" : "FIREFOX_BINARY");
     if (!binary || !*binary)
         binary = bs_process_default_browser_binary(chrome);
     if (o->url) {
@@ -1487,9 +1487,9 @@ json_t *bs_browser_launch(const bs_options *o, bs_error *e)
     if (!chrome) {
         firefox_binary = bs_process_executable_path(binary);
         if (!firefox_binary) {
-            bs_fail(
-                e, BS_SOURCE,
-                "Cannot resolve executable Firefox binary; set --binary or BSESS_FIREFOX_BINARY");
+            bs_fail(e, BS_SOURCE,
+                    "Cannot resolve executable Firefox binary; set --binary or " BS_ENV_PREFIX
+                    "_FIREFOX_BINARY");
             goto done;
         }
         binary = firefox_binary;
@@ -1524,7 +1524,7 @@ json_t *bs_browser_launch(const bs_options *o, bs_error *e)
     snprintf(portstr, sizeof(portstr), "%u", port);
     if (asprintf(&arg_profile, "--user-data-dir=%s", profile) < 0)
         goto done;
-    const char *driver = getenv("BSESS_GECKODRIVER_BINARY");
+    const char *driver = bs_env("GECKODRIVER_BINARY");
     if (!driver || !*driver)
         driver = bs_process_default_driver_binary();
     char *chrome_args[20];
@@ -1603,7 +1603,7 @@ json_t *bs_browser_launch(const bs_options *o, bs_error *e)
         if (!endpoint) {
             bs_fail(e, cancelled ? BS_BUSY : BS_SOURCE,
                     "Chrome did not publish its private debugging endpoint; verify Google Chrome, "
-                    "display/headless and sandbox support");
+                    "display/headless and sandbox support; also try a shorter private TMPDIR");
             goto done;
         }
         wire w = {.fd = -1};
@@ -1643,8 +1643,8 @@ json_t *bs_browser_launch(const bs_options *o, bs_error *e)
         free(status_url);
         if (!ready) {
             bs_fail(e, cancelled ? BS_BUSY : BS_SOURCE,
-                    "geckodriver did not become ready; install geckodriver or set "
-                    "BSESS_GECKODRIVER_BINARY");
+                    "geckodriver did not become ready; install geckodriver or set " BS_ENV_PREFIX
+                    "_GECKODRIVER_BINARY");
             goto done;
         }
         json_t *args = json_pack("[s,s]", "-profile", profile);

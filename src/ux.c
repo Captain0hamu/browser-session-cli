@@ -53,7 +53,7 @@ static bool profile_identity(const char *profile, const bs_options *o, char hex[
     struct stat st;
     if (!path || stat(path, &st) || !S_ISDIR(st.st_mode)) {
         free(path);
-        bs_fail(e, BS_SOURCE, "Cannot identify profile; run bsess tabs again");
+        bs_fail(e, BS_SOURCE, "Cannot identify profile; run " BS_APP_NAME " tabs again");
         return false;
     }
     char numbers[128];
@@ -141,7 +141,7 @@ static bool save_cache(json_t *cache, bs_error *e)
     if (!ok) {
         if (fd >= 0)
             unlinkat(dir, name, 0);
-        bs_fail(e, BS_IO, "Cannot save tab refs; run bsess tabs again");
+        bs_fail(e, BS_IO, "Cannot save tab refs; run " BS_APP_NAME " tabs again");
     }
     close(dir);
     free(data);
@@ -227,14 +227,15 @@ static json_t *load_cache(bs_error *e)
         (st.st_mode & 0077) || st.st_size < 0 || (uintmax_t)st.st_size > BS_LIMIT) {
         if (fd >= 0)
             close(fd);
-        bs_fail(e, BS_SOURCE, "Tab ref cache unavailable or unsafe; run bsess tabs again");
+        bs_fail(e, BS_SOURCE,
+                "Tab ref cache unavailable or unsafe; run " BS_APP_NAME " tabs again");
         return NULL;
     }
     json_error_t je;
     json_t *cache = json_loadfd(fd, JSON_REJECT_DUPLICATES, &je);
     close(fd);
     if (!cache)
-        bs_fail(e, BS_SOURCE, "Invalid tab ref cache; run bsess tabs again");
+        bs_fail(e, BS_SOURCE, "Invalid tab ref cache; run " BS_APP_NAME " tabs again");
     return cache;
 }
 
@@ -242,7 +243,7 @@ char *bs_ux_resolve(const char *ref, json_t *tabs, const char *profile, const bs
                     bs_error *e)
 {
     if (!ref || !*ref) {
-        bs_fail(e, BS_USAGE, "Specify a tab ID; run bsess tabs first");
+        bs_fail(e, BS_USAGE, "Specify a tab ID; run " BS_APP_NAME " tabs first");
         return NULL;
     }
     if (!short_ref(ref))
@@ -290,7 +291,8 @@ char *bs_ux_resolve(const char *ref, json_t *tabs, const char *profile, const bs
     }
     char *out = valid && id ? owned_string(id, e) : NULL;
     if (!valid || !id)
-        bs_fail(e, BS_SOURCE, "Tab ref expired or metadata changed; run bsess tabs again");
+        bs_fail(e, BS_SOURCE,
+                "Tab ref expired or metadata changed; run " BS_APP_NAME " tabs again");
     json_decref(cache);
     return out;
 }

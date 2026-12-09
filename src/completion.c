@@ -396,7 +396,7 @@ static const char unquote_script[] =
     "}\n";
 
 static const char bash_script[] =
-    "# Install: source <(bsess completion bash)\n"
+    "# Install: source <(" BS_APP_NAME " completion bash)\n"
     "_bsess_complete() {\n"
     "    local -a args=() replies=()\n"
     "    local i word last REPLY executable raw_current current colon_prefix colon_split=false\n"
@@ -436,10 +436,10 @@ static const char bash_script[] =
     "        COMPREPLY+=(\"$word\")\n"
     "    done\n"
     "}\n"
-    "complete -F _bsess_complete bsess\n";
+    "complete -F _bsess_complete " BS_APP_NAME " " BS_LEGACY_NAME "\n";
 
 static const char zsh_script[] =
-    "# Install: source <(bsess completion zsh)\n"
+    "# Install: source <(" BS_APP_NAME " completion zsh)\n"
     "# Uses zsh's standard completion system (compinit).\n"
     "if (( ! $+functions[compdef] )); then\n"
     "    autoload -Uz compinit\n"
@@ -458,10 +458,10 @@ static const char zsh_script[] =
     "        compadd -a candidates\n"
     "    fi\n"
     "}\n"
-    "compdef _bsess_complete bsess\n";
+    "compdef _bsess_complete " BS_APP_NAME " " BS_LEGACY_NAME "\n";
 
 static const char fish_script[] =
-    "# Install: bsess completion fish | source\n"
+    "# Install: " BS_APP_NAME " completion fish | source\n"
     "function __bsess_complete\n"
     "    set -l words (commandline -opc)\n"
     "    set -l current (commandline -ct)\n"
@@ -474,7 +474,9 @@ static const char fish_script[] =
     "    command \"$words[1]\" __complete $words[2..-1] \"$current\" 2>/dev/null\n"
     "end\n"
     "complete -c bsess -e\n"
-    "complete -c bsess -f -a '(__bsess_complete)'\n";
+    "complete -c bsess -f -a '(__bsess_complete)'\n"
+    "complete -c " BS_APP_NAME " -e\n"
+    "complete -c " BS_APP_NAME " -f -a '(__bsess_complete)'\n";
 
 int bs_completion(const char *shell, FILE *out, bs_error *e)
 {
@@ -489,7 +491,7 @@ int bs_completion(const char *shell, FILE *out, bs_error *e)
         bs_fail(e, BS_USAGE, "Supported completion shells: bash, zsh, fish");
         return BS_USAGE;
     }
-    (void)fputs("# Generated from bsess's shared command/option registry.\n", out);
+    (void)fputs("# Generated from " BS_APP_NAME "'s shared command/option registry.\n", out);
     for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); ++i) {
         (void)fprintf(out, "# --%s", options[i].name);
         if (options[i].short_name)

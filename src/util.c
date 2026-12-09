@@ -12,6 +12,19 @@
 #include <time.h>
 #include <unistd.h>
 
+const char *bs_env(const char *suffix)
+{
+    char key[128];
+    int length = snprintf(key, sizeof key, BS_ENV_PREFIX "_%s", suffix);
+    if (length < 0 || (size_t)length >= sizeof key)
+        return NULL;
+    const char *value = getenv(key);
+    if (value)
+        return value;
+    length = snprintf(key, sizeof key, "BSESS_%s", suffix);
+    return length >= 0 && (size_t)length < sizeof key ? getenv(key) : NULL;
+}
+
 void bs_fail(bs_error *e, int code, const char *fmt, ...)
 {
     if (!e)

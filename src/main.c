@@ -16,15 +16,17 @@
 
 static void help(FILE *f, const char *cmd)
 {
-    fputs("bsess " BSESS_VERSION " - scoped browser session inspection\n"
-          "Usage: bsess tabs | urls | session URL | cookies URL [options]\n"
-          "       bsess session --tab REF | session --pick\n"
-          "       bsess cookies --tab REF --name sessionid\n"
-          "       bsess help [COMMAND] | COMMAND --help\n"
-          "       bsess extract -b firefox|chrome (--tab ID|--url URL) (-f|-a) [-c] [-s]\n"
-          "       bsess browser launch firefox|chrome --temporary [--headless]\n"
-          "       bsess browser stop --instance ID [-b firefox|chrome]\n"
-          "       bsess completion bash|zsh|fish\n\n"
+    fputs(BS_APP_NAME
+          " " BSESS_VERSION " - scoped browser session inspection\n"
+          "Usage: " BS_APP_NAME " tabs | urls | session URL | cookies URL [options]\n"
+          "       " BS_APP_NAME " session --tab REF | session --pick\n"
+          "       " BS_APP_NAME " cookies --tab REF --name sessionid\n"
+          "       " BS_APP_NAME " help [COMMAND] | COMMAND --help\n"
+          "       " BS_APP_NAME
+          " extract -b firefox|chrome (--tab ID|--url URL) (-f|-a) [-c] [-s]\n"
+          "       " BS_APP_NAME " browser launch firefox|chrome --temporary [--headless]\n"
+          "       " BS_APP_NAME " browser stop --instance ID [-b firefox|chrome]\n"
+          "       " BS_APP_NAME " completion bash|zsh|fish\n\n"
           "Purpose-command default: Firefox; a unique default/profile is selected automatically.\n"
           "Explicit --instance uses its verified managed browser; never launches implicitly.\n"
           "tabs lists saved/live metadata; urls prints complete URLs, one per line.\n"
@@ -39,16 +41,20 @@ static void help(FILE *f, const char *cmd)
         fprintf(f, "Command: %s\n", cmd);
         if (!strcmp(cmd, "session") || !strcmp(cmd, "cookies"))
             fprintf(f,
-                    "Example: bsess %s https://example.test/\nTarget: URL, --url URL, --tab REF or "
+                    "Example: " BS_APP_NAME
+                    " %s https://example.test/\nTarget: URL, --url URL, --tab REF or "
                     "explicit --pick. Do not mix legacy -f/-a/-c/-s.\n\n",
                     cmd);
         else if (!strcmp(cmd, "tabs") || !strcmp(cmd, "urls"))
-            fprintf(f, "Example: bsess %s\nMetadata only; --tab selects one tab for urls.\n\n",
+            fprintf(f,
+                    "Example: " BS_APP_NAME
+                    " %s\nMetadata only; --tab selects one tab for urls.\n\n",
                     cmd);
     } else {
         fputs("Also: profiles (metadata), doctor (requires -b), extract (legacy).\n"
               "Useful options: --profile ID_OR_PATH, --json, --redact, --color auto|always|never.\n"
-              "Use bsess help COMMAND for options.\n",
+              "Compatibility: bsess and BSESS_* remain supported; runtime namespace is unchanged.\n"
+              "Use " BS_APP_NAME " help COMMAND for options.\n",
               f);
         return;
     }
@@ -174,7 +180,7 @@ static bool parse(int argc, char **argv, bs_options *o, int *pos, bs_error *e)
         else FLAG("help", help);
         else if (!strcmp(name, "version"))
         {
-            puts("bsess " BSESS_VERSION);
+            puts(BS_APP_NAME " " BSESS_VERSION);
             free(opts);
             free(positionals);
             free(seen);
@@ -466,7 +472,7 @@ int main(int argc, char **argv)
 {
     signal(SIGPIPE, SIG_IGN);
     if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
-        fputs("bsess: curl initialization failed\n", stderr);
+        fputs(BS_APP_NAME ": curl initialization failed\n", stderr);
         return BS_IO;
     }
     bs_error e = {0};
@@ -492,7 +498,7 @@ int main(int argc, char **argv)
     const char *cmd = explicit_command ? argv[pos++] : "extract";
     if (!strcmp(cmd, "help")) {
         if (pos + 1 < argc || (pos < argc && !bs_command_exists(argv[pos]))) {
-            bs_fail(&e, BS_USAGE, "Unknown help command; try bsess help session");
+            bs_fail(&e, BS_USAGE, "Unknown help command; try " BS_APP_NAME " help session");
             goto error;
         }
         help(stdout, pos < argc ? argv[pos] : NULL);
@@ -500,7 +506,7 @@ int main(int argc, char **argv)
     }
     if (o.help) {
         if (!bs_command_exists(cmd)) {
-            bs_fail(&e, BS_USAGE, "Unknown command; try bsess help");
+            bs_fail(&e, BS_USAGE, "Unknown command; try " BS_APP_NAME " help");
             goto error;
         }
         help(stdout, explicit_command ? cmd : NULL);
@@ -553,7 +559,8 @@ int main(int argc, char **argv)
                 json_t *stopped = bs_browser_stop(&cleanup, &cleanup_error);
                 if (!stopped)
                     fprintf(stderr,
-                            "bsess: cleanup also failed; stop managed instance %s explicitly\n",
+                            BS_APP_NAME
+                            ": cleanup also failed; stop managed instance %s explicitly\n",
                             cleanup.instance);
                 json_decref(stopped);
             }
@@ -579,11 +586,12 @@ int main(int argc, char **argv)
     }
     if (pos != argc) {
         bs_fail(&e, BS_USAGE,
-                "Unexpected or duplicate URL; try bsess session https://example.test/");
+                "Unexpected or duplicate URL; try " BS_APP_NAME " session https://example.test/");
         goto error;
     }
     if (!bs_command_exists(cmd)) {
-        bs_fail(&e, BS_USAGE, "Unknown command; try bsess tabs or bsess help session");
+        bs_fail(&e, BS_USAGE,
+                "Unknown command; try " BS_APP_NAME " tabs or " BS_APP_NAME " help session");
         goto error;
     }
     if (preset) {
@@ -598,13 +606,15 @@ int main(int argc, char **argv)
         o.cookies = o.all;
         if (!o.url && !o.tab && !o.pick) {
             bs_fail(&e, BS_USAGE,
-                    "Target required; try bsess session https://example.test/ or session --pick");
+                    "Target required; try " BS_APP_NAME
+                    " session https://example.test/ or session --pick");
             goto error;
         }
     }
     if (o.name && strcmp(cmd, "cookies")) {
         bs_fail(&e, BS_USAGE,
-                "--name is only valid for cookies; try bsess cookies URL --name sessionid");
+                "--name is only valid for cookies; try " BS_APP_NAME
+                " cookies URL --name sessionid");
         goto error;
     }
     if (o.pick && (!preset || o.url || o.tab)) {
@@ -893,13 +903,13 @@ int main(int argc, char **argv)
     goto done;
 error:
     rc = e.code ? e.code : BS_IO;
-    fputs("bsess: ", stderr);
+    fputs(BS_APP_NAME ": ", stderr);
     bs_ux_escape(stderr, *e.message ? e.message : "operation failed");
     fputc('\n', stderr);
 done:
     if (e.code && rc == 0) {
         rc = e.code;
-        fputs("bsess: ", stderr);
+        fputs(BS_APP_NAME ": ", stderr);
         bs_ux_escape(stderr, e.message);
         fputc('\n', stderr);
     }

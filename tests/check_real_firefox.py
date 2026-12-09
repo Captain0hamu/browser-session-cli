@@ -2,7 +2,8 @@
 """Test-only GitHub read-only check; never registered in automatic test suites.
 
 Run --help first. Real execution requires --allow-real-profile and explicit
-BSESS_FIREFOX_BINARY / BSESS_GECKODRIVER_BINARY environment variables.
+SESHPEEK_FIREFOX_BINARY / SESHPEEK_GECKODRIVER_BINARY environment variables
+(legacy BSESS_* names remain accepted).
 The source profile is never launched. Native output, cookies and response HTML
 stay in memory; only the disposable managed browser may persist imported cookies.
 No login, logout, revocation, settings changes or arbitrary target URL is offered.
@@ -116,6 +117,8 @@ def select_profile(binary, env, selected):
 
 def explicit_executable(env, variable):
     value = env.get(variable)
+    if value is None and variable.startswith("SESHPEEK_"):
+        value = env.get("BSESS_" + variable[len("SESHPEEK_"):])
     require(isinstance(value, str) and os.path.isabs(value),
             "explicit_browser_binaries_required")
     binary = Path(value).resolve(strict=True)
@@ -321,8 +324,8 @@ def execute_check(args, report):
     source_env = dict(os.environ)
     binary = args.binary.resolve(strict=True)
     require(binary.is_file() and os.access(binary, os.X_OK), "native_binary_unavailable")
-    firefox = explicit_executable(source_env, "BSESS_FIREFOX_BINARY")
-    gecko = explicit_executable(source_env, "BSESS_GECKODRIVER_BINARY")
+    firefox = explicit_executable(source_env, "SESHPEEK_FIREFOX_BINARY")
+    gecko = explicit_executable(source_env, "SESHPEEK_GECKODRIVER_BINARY")
     profile = select_profile(binary, source_env, args.profile)
     context = select_context(binary, source_env, profile, args.context)
     report["source_profile_selection_unambiguous"] = True
@@ -337,7 +340,7 @@ def execute_check(args, report):
                    XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"),
                    TMPDIR=str(root / "runtime"),
-                   BSESS_FIREFOX_BINARY=firefox, BSESS_GECKODRIVER_BINARY=gecko,
+                   SESHPEEK_FIREFOX_BINARY=firefox, SESHPEEK_GECKODRIVER_BINARY=gecko,
                    DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "no-session-bus"),
                    DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + str(root / "no-system-bus"))
         for name in ("DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE",
@@ -470,14 +473,14 @@ def main():
         "Opt-in, read-only GitHub session-restore check in a NEW temporary Firefox. "
         "Source cookies remain in memory; the disposable browser may persist them. "
         "Does not log in, log out, revoke sessions or change settings. "
-        "Requires explicit BSESS_FIREFOX_BINARY and BSESS_GECKODRIVER_BINARY. "
+        "Requires explicit SESHPEEK_FIREFOX_BINARY and SESHPEEK_GECKODRIVER_BINARY (or BSESS_*). "
         "Unknown lifetime requires --temporary-session-lifetime; this verifies "
         "limited reuse, not complete attribute/TTL restoration."))
-    parser.add_argument("binary", type=Path, nargs="?", default=Path("build-native/bsess"),
-                        help="native bsess executable (default: build-native/bsess)")
+    parser.add_argument("binary", type=Path, nargs="?", default=Path("build-native/seshpeek"),
+                        help="native executable (default: build-native/seshpeek; bsess alias accepted)")
     parser.add_argument("--profile", metavar="DIRECTORY",
                         help="authorized existing Firefox directory; otherwise require exactly one "
-                             "profile from bsess profiles before environment isolation")
+                              "profile from seshpeek profiles before environment isolation")
     parser.add_argument("--context", metavar="ID",
                         help="explicit source context; only 0 is supported, and --context 0 "
                              "is required if GitHub tabs include other containers")

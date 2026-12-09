@@ -66,6 +66,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 
 BINARY = str(Path(sys.argv.pop(1)).resolve()) if __name__ == "__main__" else None
+APP_NAME = subprocess.check_output([BINARY, "--version"], text=True).split()[0] if BINARY else "seshpeek"
 SECRET = "SYNTHETIC Chrome safe storage passphrase 日本語"
 WRONG_SECRET = "SYNTHETIC deliberately incorrect passphrase"
 WINDOWS_EPOCH_SECONDS = 11644473600
@@ -311,11 +312,11 @@ class KeyStoreMock:
                 raise ValueError("unexpected wallet")
             result = GLib.Variant("(b)", (self.state != "locked",))
         elif name == "open":
-            if args != ("SYNTHETIC-WALLET", 0, "bsess"):
+            if args != ("SYNTHETIC-WALLET", 0, APP_NAME):
                 raise ValueError("unexpected wallet opening")
             result = GLib.Variant("(i)", (-1 if self.state == "locked" else 17,))
         elif name in ("hasFolder", "hasEntry", "readPassword"):
-            if args[0] != 17 or args[1] != folder or args[-1] != "bsess":
+            if args[0] != 17 or args[1] != folder or args[-1] != APP_NAME:
                 raise ValueError("unexpected wallet folder")
             if name != "hasFolder" and args[2] != entry:
                 raise ValueError("unexpected wallet entry")
@@ -326,7 +327,7 @@ class KeyStoreMock:
             else:
                 result = GLib.Variant("(b)", (available,))
         elif name == "close":
-            if args[0] != 17 or args[-1] != "bsess":
+            if args[0] != 17 or args[-1] != APP_NAME:
                 raise ValueError("unexpected wallet handle")
             result = GLib.Variant("(i)", (0,))
         else:
@@ -1000,14 +1001,14 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(call("isEnabled", None, "(b)"), (True,))
         self.assertEqual(call("networkWallet", None, "(s)"), ("SYNTHETIC-WALLET",))
         self.assertEqual(call("isOpen", GLib.Variant("(s)", ("SYNTHETIC-WALLET",)), "(b)"), (True,))
-        self.assertEqual(call("open", GLib.Variant("(sxs)", ("SYNTHETIC-WALLET", 0, "bsess")),
+        self.assertEqual(call("open", GLib.Variant("(sxs)", ("SYNTHETIC-WALLET", 0, APP_NAME)),
                               "(i)"), (17,))
-        self.assertEqual(call("hasFolder", GLib.Variant("(iss)", (17, "Chrome Keys", "bsess")),
+        self.assertEqual(call("hasFolder", GLib.Variant("(iss)", (17, "Chrome Keys", APP_NAME)),
                               "(b)"), (True,))
-        request = GLib.Variant("(isss)", (17, "Chrome Keys", "Chrome Safe Storage", "bsess"))
+        request = GLib.Variant("(isss)", (17, "Chrome Keys", "Chrome Safe Storage", APP_NAME))
         self.assertEqual(call("hasEntry", request, "(b)"), (True,))
         self.assertTrue(call("readPassword", request, "(s)") == (SECRET,))
-        self.assertEqual(call("close", GLib.Variant("(ibs)", (17, False, "bsess")), "(i)"), (0,))
+        self.assertEqual(call("close", GLib.Variant("(ibs)", (17, False, APP_NAME)), "(i)"), (0,))
         self.assertFalse(provider.errors)
         with self.assertRaises(GLib.Error):
             call("open", GLib.Variant("(sxs)", ("SYNTHETIC-WALLET", 0, "Chrome")), "(i)")
