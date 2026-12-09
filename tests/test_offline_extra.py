@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
 class OfflineTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.build = tempfile.TemporaryDirectory(prefix="offline-build-", dir="/tmp/opencode")
+        cls.build = tempfile.TemporaryDirectory(prefix="offline-build-")
         cls.driver = Path(cls.build.name) / "driver"
         source = Path(cls.build.name) / "driver.c"
         source.write_text(DRIVER)
@@ -60,6 +60,7 @@ class OfflineTests(unittest.TestCase):
                         "-Wall", "-Wextra", "-Wpedantic", "-Wconversion", *extra,
                         "-I" + str(ROOT / "include"), str(source),
                         str(ROOT / "src/offline.c"), str(ROOT / "src/util.c"),
+                        str(ROOT / "src/platform_posix.c"),
                         "-o", str(cls.driver), *flags], check=True)
         libdir = subprocess.check_output(
             ["pkg-config", "--variable=libdir", "liblz4"], text=True).strip()
@@ -75,7 +76,7 @@ class OfflineTests(unittest.TestCase):
         cls.build.cleanup()
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="offline-fixture-", dir="/tmp/opencode")
+        self.tmp = tempfile.TemporaryDirectory(prefix="offline-fixture-")
         self.root = Path(self.tmp.name)
         self.home = self.root / "home"
         self.home.mkdir()

@@ -3,6 +3,7 @@
 /result
 /result-*
 /compile_commands.json
+/dist/
 /.cache/
 
 # Local browser state and sensitive output: never commit these.

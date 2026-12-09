@@ -41,7 +41,7 @@ def require(condition, message):
 def isolated_session(binary):
     """Re-exec before importing GI, with no desktop bus or activation paths."""
     require(shutil.which("dbus-run-session"), "dbus-run-session missing; use nix develop .#browsers")
-    with tempfile.TemporaryDirectory(prefix="chrome-offline-smoke-", dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chrome-offline-smoke-") as tmp:
         root = Path(tmp)
         for name in ("home", "runtime", "config", "data", "cache", "control"):
             (root / name).mkdir(mode=0o700)
@@ -589,6 +589,21 @@ def private_smoke(binary):
         require({"ReadAlias", "SearchItems", "OpenSession", "GetSecret", "Close"} <= methods,
                 "offline extraction did not use normal real-keyring session/item APIs")
         finish_monitor()
+
+        stage = "P1-offline-parity"
+        modern = run("cookies", *flags, url, "--name", COOKIE, allow_cookie=True)
+        require(modern.get("cookies") == records and modern.get("url") == report.get("url")
+                and modern.get("context") == report.get("context"),
+                "P1 cookies changed legacy scope or values")
+        for key in ("source", "backend", "schema_version", "access_path", "key_store"):
+            require(modern.get("source", {}).get(key) == source.get(key),
+                    "P1 cookies changed legacy source capability")
+        legacy_session = run(*flags, "--url", url, "-sf", allow_cookie=True)
+        modern_session = run("session", *flags, url, allow_cookie=True)
+        require(modern_session.get("sessions") == legacy_session.get("sessions")
+                and modern_session.get("validation") == legacy_session.get("validation"),
+                "P1 session changed legacy candidates or validation")
+        summary["P1_legacy_scope_values_source"] = "PASS"
 
         stage = "session-reuse"
         source_manifest = instance_dir.with_suffix(".json").read_bytes()

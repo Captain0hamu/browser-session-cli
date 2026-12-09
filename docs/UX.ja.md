@@ -1,7 +1,8 @@
 # P1: 用途から使える CLI
 
-Status: **採用済み・未実装**。次の goal の受入仕様。
-現在動くコマンドは [CLI reference](CLI.ja.md)。改名までは `bsess` を使う。
+Status: **P1 は実装済み・今回の回帰 gate 通過**。
+本書は採用仕様と受入条件。実測済みの範囲は [検証記録](VALIDATION.ja.md) に限り、
+過去の成功を P1 の検証へ流用しない。操作は [CLI reference](CLI.ja.md)。改名までは `bsess` を使う。
 
 ## 目的と reference
 
@@ -26,7 +27,7 @@ Reference が見つからない環境ではこの記録を使い、installed too
 
 ## 主な操作
 
-以下は実装後に成立させる例。今日の `bsess` で実行できるという意味ではない。
+以下の入口を実装した。各例の実機成功は検証記録と別に推測しない。
 
 ```text
 bsess
@@ -87,8 +88,11 @@ bsess session --help
   `session --tab 1:2` と `urls --tab 1:2` で使えるようにする。
 - 正式な generation 付き ID と JSON の `id` は維持する。Live は native ID / picker を使える。
 - 短い ref は直前に提示した profile / context / generation への一意な対応で解決する。
-  Private・短命な metadata cache を使う場合、ref / ID / profile 識別子 / context / generation のみ。
-  URL / title / Cookie / token / profile path を cache に追加しない。
+  実装は private runtime directory（0700）内の `tab-refs.json`（0600）を使い、有効期限は300秒。
+  保存するのは作成時刻・version と ref / ID / hashed profile identity / context / generation。
+  Profile identity は browser / canonical path / device / inode の SHA-256。
+  URL / title / Cookie / token / profile path 自体を cache に追加しない。
+  現在の tab metadata の対応全体と比較し、別 profile/context の一覧で cache が置き換わった場合も拒否する。
 - Cache 不在・期限切れ・profile 不一致・snapshot 変化は失敗し、`tabs` の再実行を案内する。
   現在の同じ index へ勝手に再解決しない。Picker も値を読む直前に再検証する。
 - 非 TTY でも選択済み ref / 正式 ID は使える。対話の有無で scope の意味を変えない。
@@ -116,6 +120,8 @@ bsess session --help
 
 - Root help は用途・default・最短例を先にし、細かな options は関連する subcommand help へ整理する。
   `help [COMMAND]` と `COMMAND --help` を用意し、未知引数は正しい最短例で誘導する。
+  現実装の command help は command 例に続けて共有 option registry を表示し、
+  `-b/-f/-a/-c/-s/-h/-v` の短縮形もここで確認できる。Root help は短い用途案内を優先する。
 - 短縮 flags の意味を覚えないと最初の操作ができない UI にしない。
   Default browser/profile、saved snapshot の限界、secret extraction の意味を help に示す。
 - UI strings / comments は既存どおり English。利用説明は Japanese。
@@ -127,6 +133,9 @@ bsess session --help
   Narrow terminal / Unicode / 空 title に対応し、装飾のための新しい runtime を増やさない。
 
 ## P1 の受入条件
+
+以下は gate の一覧であり、チェック済みの宣言ではない。Release / sanitizer / 実 shell /
+browser の今回の実行結果を検証記録へ反映してから P1 完了を判断する。
 
 1. 上記コマンドを synthetic Firefox fixture と managed protocol fixtures で検証する。
    Offline `tabs` / `urls`、help / completion が Cookie DB・key storage・HTTP・browser launch を

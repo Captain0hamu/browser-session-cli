@@ -21,13 +21,35 @@ Nix package は `nix build`、実行は `nix run . -- --help`。
 ## CLI
 
 ```bash
-./build/bsess profiles -b firefox --format json
-./build/bsess tabs -b firefox --profile '/path/to/profile' --format json
-./build/bsess -b firefox --profile '/path/to/profile' --tab 'TAB_ID' -sf
-./build/bsess -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac --redact
+./build/bsess tabs
+./build/bsess urls
+./build/bsess session https://example.test/
+./build/bsess session --tab 1:2
+./build/bsess session --pick
+./build/bsess cookies --tab 1:2 --name sessionid
+./build/bsess tabs --json
+./build/bsess session --url https://example.test/ --json --redact
 ```
 
-`TAB_ID` は `tabs` が返す generation 付き ID に置き換えます。
+新しい入口の browser 省略時は Firefox。一意な default/profile だけを自動選択し、
+曖昧なら `bsess profiles` で確認して `--profile` を指定します。
+明示 `--instance` では検証済み managed manifest の browser を使用します。
+`session` は候補 bundle、`cookies` は選択 URL/context の全 Cookie records です。
+追加の `-f/-a/-c/-s` は不要で、混在は error。Target 不足も error になり、全サイト取得には進みません。
+
+`1:2` は直前の offline `tabs` の短 ref に置き換えます。Private cache の有効期限は300秒で、
+profile の hashed identity・context・generation に束縛されます。Path、URL、title、値は保存しません。
+期限切れ・scope/snapshot 変更時は `tabs` を再実行してください。正式な generation 付き ID も使えます。
+`--pick` は stdin/stderr が TTY の場合だけ明示的に対話し、metadata を再検証してから値を読みます。
+Cancel/EOF/非 TTY では値を出しません。`--name` は完全一致で、scope 内の同名 records を統合しません。
+
+`urls` は順序・重複を保つ一件一行の URL、`urls --json` は string array、
+NDJSON は配列全体を一行で出します。既存 machine schema / exit categories は維持します。
+`--color auto|always|never` の auto は TTY・非空 `NO_COLOR`・`TERM=dumb` を尊重します。
+JSON/NDJSON、`urls`、出力 file は `always` でも ANSI-free です。
+Root help は最短用途を示し、`bsess help session` / `bsess session --help` に短縮 option を含む詳細を載せます。
+
+旧 flag-only / `extract` と以下の短縮 flags も引き続き使用できます。
 
 | 指定 | 対象 |
 |---|---|
@@ -105,6 +127,9 @@ GitHub での読み取り・別 Firefox への限定復元の結果と手順は
 [検証記録](docs/VALIDATION.ja.md#明示許可による実サイト手動確認) を参照してください。
 友人の端末では、まず [OS/CPU 対応表](docs/PORTABILITY.ja.md) と synthetic tests を確認してください。
 現行版は macOS 未対応で、Nix build の executable 単体コピーによる配布にも対応していません。
+別 target の Linux static candidate は `sh tools/build-portable.sh` で build できます。
+単体移設と実 browser/keyring は検証済みですが、license / notices / relink material の
+配布 gate は未完了です。[配布 candidate](docs/DISTRIBUTION.ja.md) を参照してください。
 
 ## 資料
 
@@ -116,24 +141,28 @@ GitHub での読み取り・別 Firefox への限定復元の結果と手順は
 | [Chrome offline](docs/CHROME_OFFLINE.ja.md) | OS key storage、暗号形式、session 再利用検証 |
 | [検証記録](docs/VALIDATION.ja.md) | Tests、実 browser smoke、未対応事項 |
 | [移植性・配布試験](docs/PORTABILITY.ja.md) | Linux/NixOS/macOS の制限、端末別対応状況、安全な診断共有 |
+| [配布 candidate](docs/DISTRIBUTION.ja.md) | P3 static build、runtime requirements、配布 gate と未選定 license |
 | [Benchmark](docs/BENCHMARK.ja.md) | Synthetic fixture による再現手順と制約 |
 | [現行構成・契約](docs/DESIGN.ja.md) | Architecture と維持する scope / backend / output 契約 |
-| [次期 UX 仕様](docs/UX.ja.md) | 採用済み・未実装の簡略操作、help、color、選択と受入条件 |
+| [P1 UX 仕様](docs/UX.ja.md) | 実装した簡略操作、help、color、選択と回帰 gate |
 | [Roadmap](docs/ROADMAP.ja.md) | UX → OS 別実装 → 配布 binary → 改名 → installer の gate |
-| [次回 Goal prompt](docs/GOAL_PROMPT.ja.md) | 次の `/goal` に貼る P1 UX 実装依頼 |
+| [Active Goal prompt](docs/GOAL_PROMPT.ja.md) | P1 UX の実装範囲・完了条件 |
 
 ## データの取り扱い
 
 Repo に実 Cookie、token、profile、個人 URL、認証情報を含めません。
-値の表示には `-f` または `-a` と対象 scope の明示が必要です。
+値の表示には対象 scope と `session` / `cookies`、または旧 `-f` / `-a` の明示が必要です。
 `--redact` で共有用に伏せ、秘密値の出力を Git や通常ログへ保存しないでください。
 Cookie 名の分類は候補で、server 上の session 有効性は保証しません。
-Public repository と OSS license の付与は別で、license は未選定です。
+本体は [MIT License](LICENSE)。Static dependencies の notices / source / relink 条件は別に維持します。
 
 ## 次の開発段階
 
-次回は `firefox-local` を参考にした **CLI / help / terminal UX 改善のみ**を実装します。
-OS 別実装 → 自己完結した配布 binary → 改名 → installer / release 整備は後続段階です。
+P1 の CLI / help / terminal UX は実装し、今回の Release / ASan・UBSan、115 test methods、
+実 Bash/Zsh/Fish、専用 Firefox / 実 Google Chrome の回帰 gate を通過しました。
+検証済みの範囲は [検証記録](docs/VALIDATION.ja.md) の実測だけを参照してください。
+追加依頼により P2a と Linux x86_64 の NixOS / native Debian gate を通過しました。
+P3 は static candidate の技術検証まで進み、未選定の本体 license と配布 material の gate が残ります。
+P4 改名 → P5 installer / release は、その確定後に順に進めます。
 資料の入口は [docs/README.ja.md](docs/README.ja.md)、
-次の `/goal` 用本文は [docs/GOAL_PROMPT.ja.md](docs/GOAL_PROMPT.ja.md)。
-そこに記載した新しい簡略コマンドは、まだ現行版の機能ではありません。
+Active goal 本文は [docs/GOAL_REMAINING.ja.md](docs/GOAL_REMAINING.ja.md)。

@@ -1,4 +1,5 @@
 #include "bsess.h"
+#include "bsess_platform.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -19,9 +20,7 @@ static const struct {
 
 static bool identity_equal(const struct stat *a, const struct stat *b)
 {
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
-           a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
-           a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+    return bs_stat_identity_equal(a, b);
 }
 
 /* 1 = safe in-memory image, 0 = defer this metadata-only WAL/journal probe,

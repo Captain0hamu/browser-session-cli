@@ -25,6 +25,8 @@ typedef struct {
 typedef struct {
     const char *browser, *profile, *tab, *url, *context, *top_level_site;
     const char *instance, *backend, *format, *output, *binary, *patterns, *key_store;
+    const char *command, *color, *name;
+    bool pick, help;
     bool fetch, all, cookies, session, redact, headless, temporary;
     long timeout_ms;
 } bs_options;
@@ -58,6 +60,7 @@ const char *bs_str(const json_t *o, const char *key);
  */
 json_t *bs_ff_profiles(bs_error *e);
 char *bs_ff_profile(const char *selection, bs_error *e);
+char *bs_ff_default_profile(bs_error *e);
 json_t *bs_ff_tabs(const char *profile, bs_error *e);
 json_t *bs_ff_cookies(const char *profile, const bs_options *o, const char *url, json_t **source,
                       bs_error *e);
@@ -82,10 +85,24 @@ json_t *bs_live_cookies(const bs_options *o, const char *url, json_t **source, b
 json_t *bs_live_doctor(const bs_options *o, bs_error *e);
 json_t *bs_browser_launch(const bs_options *o, bs_error *e);
 json_t *bs_browser_stop(const bs_options *o, bs_error *e);
+char *bs_instance_browser(const bs_options *o, bs_error *e);
+void bs_ux_render(FILE *f, json_t *data, const bs_options *o);
+bool bs_ux_color(const bs_options *o, int fd);
+void bs_ux_escape(FILE *f, const char *s);
 
 const bs_optdef *bs_option_registry(size_t *count);
+bool bs_command_exists(const char *name);
 int bs_completion(const char *shell, FILE *out, bs_error *e);
 int bs_complete_words(int argc, char **argv, FILE *out, bs_error *e);
 json_t *bs_session_bundles(json_t *cookies, const bs_options *o, bs_error *e);
+
+/* Offline refs preserve formal IDs. Saved refs expire after 300 seconds.
+ * Picker reads stdin, renders metadata on stderr, and returns an owned string:
+ * a profile path for profiles, otherwise a formal tab ID. Callers must revalidate
+ * the selected metadata before reading any secrets. */
+bool bs_ux_refs(json_t *tabs, const char *profile, const bs_options *o, bool save, bs_error *e);
+char *bs_ux_resolve(const char *ref, json_t *tabs, const char *profile, const bs_options *o,
+                    bs_error *e);
+char *bs_ux_pick(json_t *records, bool profiles, bs_error *e);
 
 #endif

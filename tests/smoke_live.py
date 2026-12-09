@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Explicit opt-in real-browser smoke using only a synthetic loopback site."""
 import argparse
+import email.utils
 import http.server
 import json
 import os
@@ -13,6 +14,9 @@ import time
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
+    # A favicon request must not change expiry between legacy/P1 comparisons.
+    persistent_expiry = email.utils.formatdate(time.time() + 3600, usegmt=True)
+
     def do_GET(self):
         body = b"<!doctype html><title>bsess synthetic fixture</title>Local fixture only."
         self.send_response(200)
@@ -20,7 +24,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", "sessionid=TEST-LIVE-SESSION; HttpOnly; SameSite=Lax; Path=/")
         self.send_header("Set-Cookie", "csrftoken=TEST-LIVE-CSRF; SameSite=Lax; Path=/")
         self.send_header("Set-Cookie", "theme=TEST-LIVE-PREFERENCE; SameSite=Lax; Path=/")
-        self.send_header("Set-Cookie", "auth_token=TEST-LIVE-PERSISTENT; Max-Age=3600; HttpOnly; SameSite=Lax; Path=/")
+        self.send_header("Set-Cookie", "auth_token=TEST-LIVE-PERSISTENT; Expires=" +
+                         self.persistent_expiry + "; HttpOnly; SameSite=Lax; Path=/")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -79,13 +84,45 @@ def main():
         assert by_name["sessionid"]["http_only"] is True
         fetch = run(*flags, "--tab", selected, "-cf")
         assert {c["name"] for c in fetch["cookies"]} == {"sessionid", "csrftoken", "auth_token"}
+        # Purpose entry points must preserve legacy scope, values and provenance.
+        modern_cookies = run("cookies", "--instance", instance, "--tab", selected)
+        assert modern_cookies["browser"] == args.browser
+        current_records = [
+            {k: v for k, v in c.items() if k not in ("role", "evidence", "rule_hints")}
+            for c in modern_cookies["cookies"]]
+        old_records = [
+            {k: v for k, v in c.items() if k not in ("role", "evidence", "rule_hints")}
+            for c in all_report["cookies"]]
+        current_records.sort(key=lambda c: c["name"])
+        old_records.sort(key=lambda c: c["name"])
+        assert current_records == old_records, "Cookie parity fields differ: " + ",".join(sorted({
+            key for a, b in zip(current_records, old_records)
+            for key in a.keys() | b.keys() if a.get(key) != b.get(key)}))
+        legacy_session = run(*flags, "--tab", selected, "-sf")
+        modern_session = run("session", "--instance", instance, "--tab", selected)
+        def unordered(value):
+            # Protocol Cookie iteration order is not a stable browser contract.
+            # Compare complete records/scopes without weakening field equality.
+            if isinstance(value, dict):
+                return {key: unordered(item) for key, item in value.items()}
+            if isinstance(value, list):
+                return sorted((unordered(item) for item in value),
+                              key=lambda item: json.dumps(item, sort_keys=True))
+            return value
+        for key in ("url", "context", "sessions", "count", "validation", "browser", "backend"):
+            assert unordered(modern_session[key]) == unordered(legacy_session[key]), key
+        for key in ("backend", "source", "stale", "persisted_only"):
+            assert modern_cookies["source"].get(key) == all_report["source"].get(key), key
+            assert modern_session["source"].get(key) == legacy_session["source"].get(key), key
+        assert url in run("urls", "--instance", instance)
+        assert len(run("cookies", "--instance", instance, url, "--name", "sessionid")["cookies"]) == 1
         redacted = run(*flags, "--tab", selected, "-acs", "--redact")
         assert "TEST-LIVE-" not in json.dumps(redacted)
         doctor = run("doctor", *flags)
         offline_source = None
         if args.browser == "firefox":
             runtime = (Path(os.environ["XDG_RUNTIME_DIR"]) / "bsess" if os.environ.get("XDG_RUNTIME_DIR")
-                       else Path("/tmp/opencode") / f"bsess-{os.geteuid()}")
+                       else Path(tempfile.gettempdir()) / f"bsess-{os.geteuid()}")
             profile = runtime / instance / "profile"
             deadline = time.monotonic()+20
             while True:
@@ -97,6 +134,9 @@ def main():
                     found = [c for c in persisted["cookies"] if c["name"] == "auth_token"]
                     if found:
                         assert found[0]["value"] == "TEST-LIVE-PERSISTENT"
+                        modern_offline = run("cookies", "--profile", str(profile), url)
+                        assert modern_offline["cookies"] == persisted["cookies"]
+                        assert modern_offline["source"]["source"] == persisted["source"]["source"]
                         offline_source = persisted["source"]
                         break
                 if time.monotonic() >= deadline:
@@ -106,7 +146,8 @@ def main():
             "browser": args.browser,
             "status": "PASS",
             "checks": ["managed launch", "live tab", "session-only cookies", "HttpOnly",
-                       "persistent cookies", "fetch/all distinction", "redaction", "doctor"],
+                       "persistent cookies", "fetch/all distinction", "redaction", "doctor",
+                       "P1/legacy scope-values-source equality", "manifest browser inference", "urls", "exact name"],
             "source": all_report.get("source"),
             "firefox_offline_source": offline_source,
             "timings_ms": all_report.get("timings_ms"),
@@ -125,7 +166,7 @@ if __name__ == "__main__":
     if os.environ.get("BSESS_LIVE_SMOKE_ISOLATED") == "1":
         main()
     else:
-        with tempfile.TemporaryDirectory(prefix="bsess-live-smoke-", dir="/tmp/opencode") as tmp:
+        with tempfile.TemporaryDirectory(prefix="bsess-live-smoke-") as tmp:
             root = Path(tmp)
             for name in ("home", "runtime", "config", "data", "cache"):
                 (root / name).mkdir(mode=0o700)

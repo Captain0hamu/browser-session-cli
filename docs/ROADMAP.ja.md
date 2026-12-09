@@ -1,7 +1,8 @@
 # 開発順序と完了 gate
 
 Status: 採用した方向と段階分け。全項目を次の一回の loop へ入れる依頼ではない。
-現在の名前は `bsess` / `browser-session-cli`。Active goal は [P1](GOAL_PROMPT.ja.md)。
+現在の名前は `bsess` / `browser-session-cli`。P1 は完了し、ユーザーの追加依頼により
+active goal は [P2〜P5 の継続](GOAL_REMAINING.ja.md) に移行した。
 
 ## 優先順位と依存関係
 
@@ -18,7 +19,13 @@ UX を作り直しながら OS・crypto・linker・名前まで同時に変更�
 P2 は OS/arch 一つずつ、P3/P5 は artifact 一つずつの小さな goal に分けられる。
 後続段階に必要な課題は記録してよいが、active scope を勝手に拡大しない。
 
-## P1 — まず日常の操作を短くする【次回】
+## P1 — まず日常の操作を短くする【実装済み・回帰 gate 通過】
+
+用途別 `tabs` / `urls` / `session` / `cookies`、default 解決、300秒の snapshot-bound short ref、
+metadata-only TTY picker、専用 renderer / color / help、completion は source に実装した。
+今回の Release / ASan・UBSan / 全回帰 / 実 shell / Firefox・実 Google Chrome smoke の
+gate を通過した。今回の結果は [VALIDATION](VALIDATION.ja.md) の P1 追記を参照する。
+P1 は完了。P2 以降は追加の明示依頼を受け、別の継続 goal として進める。
 
 **入口:** 現行 source / tests / `git status` / diff を調べ、baseline と既存差分を確認する。
 
@@ -35,6 +42,10 @@ README / CLI / tests / completion が一致する。ここで次の goal に区�
 軽い CLI / renderer 分離以外の大規模 refactor を先行させない。
 
 ## P2 — OS 別実装と移植性
+
+**状態: P2a と Linux x86_64 target の gate 通過。** NixOS と native Debian userspace で
+Release / ASan・UBSan、全 suites、専用 Firefox / 実 Chrome / keyring を検証した。
+Mac / ARM は未実装・未検証の別 target として残す。
 
 **依存:** P1 の CLI と出力契約が安定したこと。
 現状の依存一覧は [PORTABILITY](PORTABILITY.ja.md) を使い、監査を最初から重複させない。
@@ -75,6 +86,12 @@ native OS key storage の適用範囲、cleanup、明確な unsupported state �
 
 ## P3 — 自己完結した配布 binary
 
+**状態: Linux x86_64 static candidate を実装・runtime 検証。配布 gate は未完了。**
+Default rules を内蔵し、pinned musl/static libraries の `.#portable` candidate を build した。
+Nix store / project source がない Debian でも offline / actual browser / keyring を確認した。
+本体 license が未選定で、static transitive notices / LGPL の source・relink 材料を含む配布条件は未確定。
+公開・配布可能な完成 artifact とは扱わない。
+
 **依存:** P1 の操作が安定し、少なくとも配布対象 target の P2 が成立していること。
 依存削減の調査は P2 と並行してよいが、各 backend の動作を落として数だけ減らさない。
 
@@ -105,10 +122,12 @@ native OS key storage の適用範囲、cleanup、明確な unsupported state �
 Source checkout や Nix store のない clean 環境へ executable を移し、
 help、default data、合成 offline fixture、適用可能な live/key service smoke を確認する。
 
-本体 license は現在未選定。無断で license を付けたり、依存の再配布条件を無視したりしない。
-必要な決定は配布 gate に入る前にユーザーへ確認する。
+本体 license はユーザーの明示承認を受け MIT を採用した（root `LICENSE`）。
+依存の再配布条件・notices / source / relink 材料は別に満たす。
 
 ## P4 — Tool / repo の branding と一貫した移行
+
+**状態: 未実装・未検証。** Executable / repository は `bsess` / `browser-session-cli` のまま。
 
 **依存:** 配布できる target / artifact の構成が分かり、日常 UX が完成していること。
 Installer の release URLs を固定する前に行う。
@@ -129,6 +148,8 @@ Installer の release URLs を固定する前に行う。
 旧名からの移行と既存 scripts が検証できる。名前未決定を P1 の blocker にしない。
 
 ## P5 — Installer・release・公開 repo を配布向けに整える
+
+**状態: 未実装・未検証。** 現在の開発用 build / install 手順と公開 installer / release gate は別。
 
 **依存:** P3 の検証済み artifacts と P4 の正式名。Installer は binary の非互換を修復するものではない。
 

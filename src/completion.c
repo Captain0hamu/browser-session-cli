@@ -1,4 +1,5 @@
 #include "bsess.h"
+#include "bsess_platform.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -24,6 +25,10 @@ static const bs_optdef options[] = {
     {"instance", 0, true, NULL, "Select a managed instance"},
     {"backend", 0, true, "auto offline live", "Select a backend"},
     {"format", 0, true, "text json ndjson", "Select the output format"},
+    {"json", 0, false, NULL, "Alias for --format json"},
+    {"color", 0, true, "auto always never", "Color human output (default: auto)"},
+    {"pick", 0, false, NULL, "Explicit metadata-only TTY profile/tab picker"},
+    {"name", 0, true, NULL, "Filter cookies by exact name; retain all matching scopes"},
     {"output", 0, true, NULL, "Write a new output file"},
     {"redact", 0, false, NULL, "Hide secret values"},
     {"binary", 0, true, NULL, "Specify a browser executable"},
@@ -42,16 +47,25 @@ typedef struct {
     command_state parent, next;
 } command_def;
 
-static const command_def commands[] = {{"profiles", ROOT, OTHER},  {"tabs", ROOT, OTHER},
-                                       {"doctor", ROOT, OTHER},    {"completion", ROOT, COMPLETION},
-                                       {"browser", ROOT, BROWSER}, {"launch", BROWSER, LAUNCH},
-                                       {"stop", BROWSER, STOP}};
+static const command_def commands[] = {
+    {"profiles", ROOT, OTHER},  {"tabs", ROOT, OTHER},       {"urls", ROOT, OTHER},
+    {"session", ROOT, OTHER},   {"cookies", ROOT, OTHER},    {"extract", ROOT, OTHER},
+    {"help", ROOT, ROOT},       {"doctor", ROOT, OTHER},     {"completion", ROOT, COMPLETION},
+    {"browser", ROOT, BROWSER}, {"launch", BROWSER, LAUNCH}, {"stop", BROWSER, STOP}};
 
 const bs_optdef *bs_option_registry(size_t *count)
 {
     if (count)
         *count = sizeof(options) / sizeof(options[0]);
     return options;
+}
+
+bool bs_command_exists(const char *name)
+{
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++)
+        if (commands[i].parent == ROOT && !strcmp(commands[i].name, name))
+            return true;
+    return false;
 }
 
 static const bs_optdef *long_option(const char *name, size_t length)
@@ -120,42 +134,10 @@ static int output_status(FILE *out, bs_error *e)
 #define METADATA_TTL 300
 #define METADATA_IDS 4096u
 
-static bool private_directory(int fd)
-{
-    struct stat st;
-    return fd >= 0 && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
-           !(st.st_mode & 0077);
-}
-
 static int completion_runtime(void)
 {
-    const char *base = getenv("XDG_RUNTIME_DIR");
-    if (base && *base) {
-        if (*base != '/')
-            return -1;
-        int parent = open(base, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        if (!private_directory(parent)) {
-            if (parent >= 0)
-                (void)close(parent);
-            return -1;
-        }
-        int fd = openat(parent, "bsess", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        (void)close(parent);
-        if (private_directory(fd))
-            return fd;
-        if (fd >= 0)
-            (void)close(fd);
-        return -1;
-    }
-    char path[128];
-    const char *tmp = access("/tmp/opencode", W_OK | X_OK) == 0 ? "/tmp/opencode" : "/tmp";
-    (void)snprintf(path, sizeof(path), "%s/bsess-%lu", tmp, (unsigned long)geteuid());
-    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (private_directory(fd))
-        return fd;
-    if (fd >= 0)
-        (void)close(fd);
-    return -1;
+    bs_error ignored = {0};
+    return bs_runtime_open(false, NULL, &ignored);
 }
 
 static json_t *completion_metadata(void)
@@ -196,10 +178,7 @@ static json_t *completion_metadata(void)
         used += (size_t)n;
     }
     if (fstat(fd, &after) || used != size || before.st_size != after.st_size ||
-        before.st_mtim.tv_sec != after.st_mtim.tv_sec ||
-        before.st_mtim.tv_nsec != after.st_mtim.tv_nsec ||
-        before.st_ctim.tv_sec != after.st_ctim.tv_sec ||
-        before.st_ctim.tv_nsec != after.st_ctim.tv_nsec)
+        !bs_stat_times_equal(&before, &after))
         valid = false;
     (void)close(fd);
     json_t *cache = valid ? json_loadb(buffer, used, JSON_REJECT_DUPLICATES, NULL) : NULL;

@@ -26,10 +26,11 @@ FLAGS = {
     "fetch", "all", "cookie", "session", "browser", "profile", "tab", "url",
     "context", "top-level-site", "instance", "backend", "format", "output",
     "redact", "binary", "patterns", "headless", "temporary", "timeout-ms",
-    "help", "version", "key-store",
+    "help", "version", "key-store", "json", "color", "pick", "name",
 }
 SHORT = {"-f", "-a", "-c", "-s", "-b", "-h", "-v"}
-ROOT = {"profiles", "tabs", "doctor", "completion", "browser"}
+ROOT = {"profiles", "tabs", "urls", "session", "cookies", "extract", "help",
+        "doctor", "completion", "browser"}
 
 
 class CompletionTests(unittest.TestCase):
@@ -227,6 +228,7 @@ class CompletionTests(unittest.TestCase):
             ("-b", ["firefox", "chrome"]),
             ("--backend", ["auto", "offline", "live"]),
             ("--format", ["text", "json", "ndjson"]),
+            ("--color", ["auto", "always", "never"]),
         ):
             self.assertEqual(self.candidates(option, ""), values)
             for value in values:
@@ -269,7 +271,7 @@ class CompletionTests(unittest.TestCase):
                   "x; touch " + str(marker), "line\nbreak", "https://synthetic.invalid/private"]
         for value in values:
             for option in ("--profile", "--tab", "--url", "--context", "--output",
-                           "--binary", "--patterns", "--instance", "--top-level-site"):
+                           "--binary", "--patterns", "--instance", "--top-level-site", "--name"):
                 self.assertEqual(self.candidates(option, value), [])
                 self.assertEqual(self.candidates(option + "=" + value), [])
                 self.assertEqual(self.candidates(option, value, "--bro"), ["--browser"])
@@ -288,6 +290,15 @@ class CompletionTests(unittest.TestCase):
             self.skipTest("bash is not installed")
         self.run_command([shell, "-n", str(self.scripts["bash"])])
         cases = [
+            (["bsess", "ur"], ["urls"]),
+            (["bsess", "sess"], ["session"]),
+            (["bsess", "cook"], ["cookies"]),
+            (["bsess", "ext"], ["extract"]),
+            (["bsess", "hel"], ["help"]),
+            (["bsess", "session", "--js"], ["--json"]),
+            (["bsess", "session", "--pi"], ["--pick"]),
+            (["bsess", "cookies", "--na"], ["--name"]),
+            (["bsess", "tabs", "--color", "al"], ["always"]),
             (["bsess", "--bro"], ["--browser"]),
             (["bsess", "--browser", "fi"], ["firefox"]),
             (["bsess", "--browser", "=", "fi"], ["firefox"]),
@@ -319,6 +330,15 @@ class CompletionTests(unittest.TestCase):
         # Capture compadd's arguments while exercising actual zsh word/array rules.
         # The installed compdef is also checked using the real completion system.
         for words, expected in [
+            (["bsess", "ur"], ["urls"]),
+            (["bsess", "sess"], ["session"]),
+            (["bsess", "cook"], ["cookies"]),
+            (["bsess", "ext"], ["extract"]),
+            (["bsess", "hel"], ["help"]),
+            (["bsess", "session", "--js"], ["--json"]),
+            (["bsess", "session", "--pi"], ["--pick"]),
+            (["bsess", "cookies", "--na"], ["--name"]),
+            (["bsess", "tabs", "--color", "al"], ["always"]),
             (["bsess", "--browser", "fi"], ["firefox"]),
             (["bsess", "--browser=fi"], ["--browser=firefox"]),
             (["bsess", "browser", "launch", "ch"], ["chrome"]),
@@ -348,6 +368,15 @@ class CompletionTests(unittest.TestCase):
             self.skipTest("fish is not installed")
         self.run_command([shell, "--no-config", "-n", str(self.scripts["fish"])])
         for line, expected in [
+            ("bsess ur", ["urls"]),
+            ("bsess sess", ["session"]),
+            ("bsess cook", ["cookies"]),
+            ("bsess ext", ["extract"]),
+            ("bsess hel", ["help"]),
+            ("bsess session --js", ["--json"]),
+            ("bsess session --pi", ["--pick"]),
+            ("bsess cookies --na", ["--name"]),
+            ("bsess tabs --color al", ["always"]),
             ("bsess --bro", ["--browser"]),
             ("bsess --browser fi", ["firefox"]),
             ("bsess --browser=fi", ["--browser=firefox"]),

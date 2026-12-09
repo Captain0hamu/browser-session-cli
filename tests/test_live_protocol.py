@@ -302,8 +302,7 @@ class LiveProtocol(unittest.TestCase):
         cls.sentinel.wait(timeout=3)
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="bsess-live-protocol-",
-                                               dir="/tmp/opencode")
+        self.tmp = tempfile.TemporaryDirectory(prefix="bsess-live-protocol-")
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
         self.runtime = self.home / "runtime"
@@ -345,7 +344,7 @@ class LiveProtocol(unittest.TestCase):
 
     def tabs(self, *args, code=0):
         return self.command("tabs", "-b", "firefox", "--instance", INSTANCE,
-                            "--timeout-ms", "1000", *args, code=code)
+                        *(() if "--timeout-ms" in args else ("--timeout-ms", "1000")), *args, code=code)
 
     def decoded(self, completed):
         try:
@@ -495,6 +494,54 @@ class LiveProtocol(unittest.TestCase):
                             "Doctor disclosed a synthetic debugger endpoint")
             self.assertTrue(str(self.profile) not in doctor.stdout,
                             "Doctor disclosed a private profile path")
+
+    def test_ux_live_metadata_commands_do_not_request_cookies(self):
+        with WebSocketFixture() as fixture:
+            self.write_state(websocket=fixture.url)
+            # No browser flag: the verified managed manifest supplies Firefox.
+            tabs = self.decoded(self.command("tabs", "--instance", INSTANCE))
+            self.assertEqual(tabs[0]["id"], "synthetic-tab")
+            urls = self.decoded(self.command("urls", "--instance", INSTANCE))
+            self.assertEqual(urls, [URL])
+            selected = self.decoded(self.command("urls", "--instance", INSTANCE,
+                                                 "--tab", "synthetic-tab"))
+            self.assertEqual(selected, [URL])
+            self.assertTrue(fixture.methods)
+            self.assertEqual(set(fixture.methods), {"browsingContext.getTree"})
+
+    def test_ux_live_presets_exact_name_and_unknown_expiry(self):
+        with WebSocketFixture() as fixture:
+            self.write_state(websocket=fixture.url)
+            common = ("--instance", INSTANCE, "--context", "default")
+            report = self.decoded(self.command("cookies", URL, *common,
+                                               "--name", "sessionid", "--json"))
+            self.assertEqual(report["count"], 1)
+            cookie = report["cookies"][0]
+            self.assertIsNone(cookie["expires"])
+            self.assertTrue(cookie["session_only"])
+            empty = self.decoded(self.command("cookies", URL, *common, "--name", "session"))
+            self.assertEqual(empty["count"], 0)
+            self.assertEqual(empty["cookies"], [])
+            session = self.decoded(self.command("session", URL, *common))
+            self.assertEqual(session["count"], 1)
+            self.assertTrue(session["sessions"])
+            self.assertNotIn("cookies", session)
+            redacted = self.command("session", URL, *common, "--redact")
+            self.assertNotIn(PRIVATE, redacted.stdout)
+
+    def test_ux_live_help_completion_and_conflicts_do_not_connect(self):
+        with WebSocketFixture() as fixture:
+            self.write_state(websocket=fixture.url)
+            for command in ("tabs", "urls", "session", "cookies"):
+                self.command(command, "--instance", INSTANCE, "--help")
+            result = subprocess.run([BINARY, "__complete", "session", "--js"],
+                                    env=self.env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout.splitlines(), ["--json"])
+            self.command("cookies", URL, "--instance", INSTANCE, "-ac", code=2)
+            self.command("session", URL, "--instance", INSTANCE, "--pick", code=2)
+            self.command("urls", "--instance", INSTANCE, "-b", "chrome", code=2)
+            self.assertEqual(fixture.connections, 0)
 
     def fake_driver_environment(self, mode, websocket):
         driver = self.home / "synthetic-geckodriver"

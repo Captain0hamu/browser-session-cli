@@ -27,7 +27,7 @@ def private_session():
         raise SystemExit("Usage: python tests/test_chrome_offline.py /path/to/bsess")
     if shutil.which("dbus-run-session") is None:
         raise SystemExit("dbus-run-session is required; run inside nix develop")
-    with tempfile.TemporaryDirectory(prefix="chrome-test-bus-", dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chrome-test-bus-") as tmp:
         root = Path(tmp)
         home = root / "home"
         home.mkdir(mode=0o700)
@@ -388,7 +388,7 @@ CREATE INDEX is_transient ON cookies(persistent) WHERE persistent != 1;
 
 class ChromeOfflineTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="chrome-offline-", dir="/tmp/opencode")
+        self.tmp = tempfile.TemporaryDirectory(prefix="chrome-offline-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.profile = self.root / "profile"

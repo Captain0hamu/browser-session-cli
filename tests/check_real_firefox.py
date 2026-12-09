@@ -306,10 +306,7 @@ def interrupted(_signum, _frame):
 
 @contextmanager
 def private_directory(report):
-    preferred = Path("/tmp/opencode")
-    parent = (str(preferred) if preferred.is_dir() and
-              os.access(preferred, os.W_OK | os.X_OK) else None)
-    temporary = tempfile.TemporaryDirectory(prefix="bsess-real-firefox-", dir=parent)
+    temporary = tempfile.TemporaryDirectory(prefix="bsess-real-firefox-")
     root = Path(temporary.name)
     try:
         yield root

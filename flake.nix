@@ -13,10 +13,18 @@
       curlWs = pkgs.curl.override { websocketSupport = true; };
       libraries = (with pkgs; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [ curlWs ];
       testPython = pkgs.python3.withPackages (p: [ p.pygobject3 p.cryptography ]);
+      source = pkgs.lib.cleanSourceWith {
+        src = self;
+        filter = path: type:
+          let name = baseNameOf path; in
+          !(name == ".git" || name == "outputs" || name == ".cache" ||
+            name == "__pycache__" || pkgs.lib.hasPrefix "build" name ||
+            name == "result" || pkgs.lib.hasPrefix "result-" name);
+      };
       package = pkgs.stdenv.mkDerivation {
         pname = "bsess";
         version = "0.2.0";
-        src = self;
+        src = source;
         nativeBuildInputs = native ++ [ pkgs.makeWrapper ];
         buildInputs = libraries;
         cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
@@ -26,8 +34,25 @@
             --set-default BSESS_GECKODRIVER_BINARY ${pkgs.geckodriver}/bin/geckodriver
         '';
       };
+      static = pkgs.pkgsStatic;
+      portableCurl = static.curl.override { websocketSupport = true; };
+      portable = static.stdenv.mkDerivation {
+        pname = "bsess-portable";
+        version = "0.2.0";
+        src = source;
+        nativeBuildInputs = native;
+        buildInputs = (with static; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [ portableCurl ];
+        cmakeFlags = [
+          "-DBUILD_TESTING=OFF"
+          "-DBSESS_STATIC_LINK=ON"
+          "-DCMAKE_SKIP_RPATH=ON"
+          "-DCMAKE_EXE_LINKER_FLAGS=-static"
+        ];
+        # No wrapper or compiled-in browser/store path in the portable candidate.
+        # Redistribution remains gated on application license and full notices.
+      };
     in {
-      packages.${system} = { default = package; bsess = package; };
+      packages.${system} = { default = package; bsess = package; inherit portable; };
       apps.${system} = {
         default = {
           type = "app";

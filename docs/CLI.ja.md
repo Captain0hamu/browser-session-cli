@@ -3,8 +3,8 @@
 `bsess` は取得対象と抽出範囲を明示する native C17 CLI。
 `fetch` は情報抽出であり、HTTP 認証リクエストを送るコマンドではない。
 実機検証結果と未対応事項は `VALIDATION.ja.md` に別記する。
-この文書は現行版の仕様。次回の用途別コマンド・color / help 改善は
-[UX 仕様](UX.ja.md) の未実装要件であり、まだこの CLI の機能ではない。
+この文書は P1 を含む現在の source の仕様。用途別コマンド・color / help は実装し、
+今回の回帰 gate を通過した。[UX 仕様](UX.ja.md) の受入条件と実測記録を区別する。
 
 ## Build / install
 
@@ -21,7 +21,68 @@ Nix package は `nix build`、実行は `nix run . -- --help`。
 `cmake --install build --prefix "$HOME/.local"` はユーザーが明示的に install する場合の操作。
 既存 `firefox-local` のファイルは変更しない。
 
-## 抽出
+## 用途別の最短操作
+
+```bash
+bsess tabs
+bsess urls
+bsess session https://example.test/
+bsess session --tab 1:2
+bsess session --pick
+bsess cookies --tab 1:2 --name sessionid
+bsess tabs --json
+bsess session --url https://example.test/ --json --redact
+```
+
+| 入口 | Scope / preset |
+|---|---|
+| `profiles`, `tabs`, `urls` | 一つの profile / managed instance の metadata |
+| `session URL` | fetch + session 相当の認証・CSRF 候補 bundle |
+| `cookies URL` | all + cookie 相当の選択 URL/context の Cookie records |
+
+- これらの入口で browser を省略すると Firefox。明示 `--instance` なら検証済み manifest の browser を使う。
+  明示 browser との不一致は拒否する。抽出から browser を暗黙起動しない。
+- Firefox は registry の一意な default、または一意な候補だけ自動選択する。
+  曖昧なら `bsess profiles` を見て `--profile ID_OR_PATH` を指定する。
+  Chrome offline は引き続き明示 `--profile` と URL が必要で、saved tabs は未対応。
+- `session` / `cookies` では `-f/-a/-c/-s` は不要。混在は usage error で、旧 `extract` を使用する。
+  `session` は session-only lifetime filter やログイン証明ではない。
+- Target は positional URL 一つ、`--url URL`、`--tab REF`、または明示 `--pick`。
+  不足時は exit 2 と最短例を示し、全サイト取得・暗黙 picker はしない。
+  Positional と `--url` の重複、複数 URL、相反する options を黙って上書きしない。
+  URL と tab を併記した場合の URL/context 一致検査は維持する。
+- Global options は command の前後で使える。`--json` は `--format json` の alias。
+  相反する format や引数付き option の重複は error。
+- `cookies --name NAME` は scope 解決後の完全一致 filter。
+  同じ name の domain/path/context/partition 違いを保持し、勝手に一つへ統合しない。
+
+### 短 ref / picker
+
+`1:2` は offline `tabs` に表示された ref に置き換える。裸の現在 index ではない。
+正式な generation 付き `id` は維持し、JSON の tab record に `ref` を追加する。
+Live は native ID / picker を使う。
+
+Offline `tabs` は private runtime directory（0700）内の `tab-refs.json`（0600）に対応を保存する。
+期限は作成から300秒。Browser・canonical profile path・device/inode から作る SHA-256 identity、
+context、ref、正式 ID、generation で束縛し、path 自体・URL・title・Cookie/token は保存しない。
+Cache 不在・期限切れ・profile/context 不一致・snapshot metadata の変更は拒否し、
+`bsess tabs` の再実行を案内する。別 snapshot の同じ index に再解決しない。
+別の profile/context で `tabs` を実行した場合も、前の短 ref はそのまま使わない。
+
+`--pick` は URL / `--tab` と併用できず、`session` / `cookies` 専用。
+stdin と stderr が TTY の場合だけ番号選択を stderr に表示する（stdout の pipe は可能）。
+必要なら profile → tab を選び、選択後に tab metadata の ID / URL / context / generation を再検証してから値を読む。
+選択・再検証の前に Cookie DB / OS key storage は読まない。
+非 TTY、EOF、空入力、`q`、無効な選択は値なしで終了する。
+
+### Help
+
+引数なし / `--help` / `help` は用途・default・最短例中心の短い root help。
+`bsess help session` / `bsess session --help` で command の例と option registry の詳細を表示する。
+共通の短縮 options は command help、旧 `-f/-a/-c/-s` は `help extract` に載せる。
+未知 command / 不足 target / 競合には診断と次の操作を示す。
+
+## 旧操作（互換）
 
 ```bash
 bsess profiles -b firefox --format json
@@ -29,7 +90,7 @@ bsess tabs -b firefox --profile '/path/to/profile' --format json
 ```
 
 `tabs` に表示された generation を含む ID をそのまま指定する。
-次の `TAB_ID` は実際の ID に置き換える。固定の `1:2` ではない。
+次の `TAB_ID` は実際の ID に置き換える。短 ref は上記の束縛・期限を満たす場合だけ使える。
 
 ```bash
 bsess -b firefox --profile '/path/to/profile' --tab 'TAB_ID' -sf
@@ -141,19 +202,47 @@ bsess -b firefox --profile '/path/to/profile' --url 'https://example.com/' -ac -
 ```
 
 - stdout は data、stderr は診断。
-- JSON/NDJSON は `schema_version` を持つ。
-- NDJSON は1行につき完全な result envelope。複数回実行した結果を行単位で扱える。
+- 既存の抽出 JSON/NDJSON は `schema_version`、field / 型 / source / unknown / validation を維持する。
+- 抽出 NDJSON は1行につき完全な result envelope。既存 metadata 配列も従来の配列のまま。
+  新 `urls --json` は URL string array、`urls --format ndjson` は配列全体を一行にする。
+- Plain `urls` は一件一行の URL のみ。見出し・title・進捗・色なしで、tab の順序と重複を保持する。
+  `--tab` 指定なら一件。`urls --redact` は各 URL を `[redacted]` に置き換える。
 - `--output` は新規ファイルのみ、0600。既存ファイル・symlink を上書きしない。
 - `--redact` は Cookie/token 値、URL、profile/path 等を伏せる。
 - Text の文字列は terminal control を実行しないよう escape 表示。
 - `validation` は候補の識別と server 認証成立を区別する。
+- `tabs` は ref / ID / context / title / URL と saved/live・stale 注記を表示する。
+  `cookies` は件数と Name / Value / Domain / Path / UTC expiry / flags / unknown、
+  `session` は role / evidence / scope / 候補 bundle / limitations を表示する。
+  通常の0件と unavailable を区別し、内部 timing / usage 辞書を通常 UI の主役にしない。
+- 縦方向の field 表示で狭い terminal に固定幅表を要求せず、Unicode を保持する。
+  Picker の長い metadata は明示 `[truncated]`。完全な URL は `urls`、構造化 record は JSON を使う。
+
+### Color
+
+`--color auto|always|never`（default `auto`）。Auto は出力先 stream の TTY、非空 `NO_COLOR`、
+`TERM=dumb` を尊重する。明示 `always` / `never` は auto の環境判定より優先する。
+色は人間向け text の装飾のみで、JSON/NDJSON、`urls` stdout、`--output` file は
+`always` でも ANSI-free。診断は stderr、対話も stderr に分離する。
+制御文字・ESC/OSC は text で escape し、title / URL / 値を端末コマンドにしない。
+
+## Runtime directory
+
+Managed instance / metadata cache は private runtime を使う。
+非空 `XDG_RUNTIME_DIR` が最優先で、owned private directory 内の `bsess` を使用する。
+省略時は `TMPDIR`（未設定なら `/tmp`）内の `bsess-UID`。
+Base は absolute な owned / root-owned directory とし、共有書込可能なら sticky bit が必要。
+不正な設定・最終 symlink・unsafe child は拒否し、別の場所へ黙って fallback しない。
+Completion も同じ場所を read-only で参照し、directory を作らない。
+Tests / smoke は環境の `TMPDIR` を使い、開発用固定 directory を要求しない。
 
 ## Pattern database
 
-インストール先の `share/bsess/auth-patterns.json` を使用する。
-Executable の相対位置の `../share/bsess`、configure 時の install 先、
-source tree の付属 data directory の順に確認するため、`--prefix` install でも利用できる。
-`--patterns FILE` または `BSESS_PATTERNS` で汎用 pattern DB を明示できる。
+Default は `data/auth-patterns.json` から build 時に生成して executable に内蔵する。
+相対 share directory / install prefix / source checkout の file は暗黙に読まない。
+Install 先の `share/bsess/auth-patterns.json` は参照・明示 override 用にも残すが、default の実行要件ではない。
+`--patterns FILE`、次に `BSESS_PATTERNS` の順で汎用 pattern DB を明示できる。
+明示 file が不在・不正なら error とし、内蔵 default へ黙って fallback しない。
 Rule は data であり、code/shell を実行しない。
 Site-specific rule engine は未採用なので実装対象外。
 
@@ -165,8 +254,11 @@ source <(bsess completion zsh)
 bsess completion fish | source
 ```
 
-Options と enum は同じ registry を参照する。
+Commands、options と enum は parser / help と共有する registry を参照する。
+`urls` / `session` / `cookies` / `help`、`--json` / `--pick` / `--name` / `--color` も補完対象。
 補完から Cookie DB、browser connection、HTTP、browser launch は使用しない。
+Profile/tab/instance は明示 metadata 操作で作った300秒の ID-only cache のみ参照し、
+path / URL / title / 値を候補に出さない。短 ref の束縛 cache とは別物で、補完結果は scope の検証を省略しない。
 
 ## Exit codes
 

@@ -1,14 +1,9 @@
 #include "bsess.h"
+#include "default_patterns.h"
 #include <ctype.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <unistd.h>
-
-#ifndef BSESS_DATA_DIR
-#define BSESS_DATA_DIR "/usr/local/share/bsess"
-#endif
 
 static bool list_has(json_t *list, const char *name, bool fold)
 {
@@ -34,30 +29,18 @@ static bool strings(json_t *list)
 }
 static json_t *rules_load(const bs_options *o, bs_error *e)
 {
-    char relative[PATH_MAX + 64], exe[PATH_MAX + 1];
     const char *path = o->patterns;
     if (!path)
         path = getenv("BSESS_PATTERNS");
-    if (!path) {
-        path = BSESS_DATA_DIR "/auth-patterns.json";
-        ssize_t n = readlink("/proc/self/exe", exe, PATH_MAX);
-        if (n > 0) {
-            exe[n] = 0;
-            char *slash = strrchr(exe, '/');
-            if (slash) {
-                *slash = 0;
-                int length = snprintf(relative, sizeof relative,
-                                      "%s/../share/bsess/auth-patterns.json", exe);
-                if (length > 0 && (size_t)length < sizeof relative && !access(relative, R_OK))
-                    path = relative;
-            }
-        }
-#ifdef BSESS_BUILD_DATA_DIR
-        if (access(path, R_OK))
-            path = BSESS_BUILD_DATA_DIR "/auth-patterns.json";
-#endif
+    json_t *rules;
+    if (path)
+        rules = bs_read_json(path, e);
+    else {
+        rules = json_loadb((const char *)bs_default_patterns, sizeof bs_default_patterns,
+                           JSON_REJECT_DUPLICATES, NULL);
+        if (!rules)
+            bs_fail(e, BS_SOURCE, "Invalid embedded auth-pattern data");
     }
-    json_t *rules = bs_read_json(path, e);
     if (!rules)
         return NULL;
     bool ok = json_integer_value(json_object_get(rules, "schema_version")) == 1 &&

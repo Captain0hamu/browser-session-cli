@@ -145,6 +145,24 @@ class RealFirefoxCheckGuards(unittest.TestCase):
             execute.assert_not_called()
             select.assert_not_called()
 
+    def test_private_directory_uses_tempfile_default_and_cleans_up(self):
+        report = {}
+        temporary = mock.Mock(name="synthetic_temporary_directory")
+        temporary.name = "/synthetic/temporary-checker"
+        with mock.patch.object(self.checker.tempfile, "TemporaryDirectory",
+                               return_value=temporary) as create, \
+                mock.patch.object(Path, "exists", return_value=False), \
+                mock.patch.object(self.checker, "execute_check") as execute, \
+                mock.patch.object(self.checker, "select_profile") as select:
+            with self.checker.private_directory(report) as root:
+                self.assertEqual(root, Path(temporary.name))
+                temporary.cleanup.assert_not_called()
+            create.assert_called_once_with(prefix="bsess-real-firefox-")
+            temporary.cleanup.assert_called_once_with()
+            self.assertTrue(report["temporary_directory_removed"])
+            execute.assert_not_called()
+            select.assert_not_called()
+
     def test_unknown_lifetime_requires_explicit_temporary_policy(self):
         for expiry in (None, NOW + 3600):
             for missing_flag in (False, True):

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 #include "bsess.h"
+#include "bsess_platform.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -40,9 +41,7 @@ static void file_error(bs_error *e, const char *operation)
 
 static bool same_stat(const struct stat *a, const struct stat *b)
 {
-    return a->st_dev == b->st_dev && a->st_ino == b->st_ino && a->st_size == b->st_size &&
-           a->st_mtim.tv_sec == b->st_mtim.tv_sec && a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
-           a->st_ctim.tv_sec == b->st_ctim.tv_sec && a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+    return bs_stat_identity_equal(a, b);
 }
 
 static uint64_t hash_bytes(uint64_t h, const void *data, size_t size)
@@ -56,10 +55,11 @@ static uint64_t hash_bytes(uint64_t h, const void *data, size_t size)
 static void generation(const struct stat *st, const void *data, size_t len, char out[32])
 {
     char identity[256];
+    struct timespec modified = bs_stat_mtime(st), changed = bs_stat_ctime(st);
     int n =
         snprintf(identity, sizeof(identity), "%ju:%ju:%jd:%jd:%ld:%jd:%ld", (uintmax_t)st->st_dev,
-                 (uintmax_t)st->st_ino, (intmax_t)st->st_size, (intmax_t)st->st_mtim.tv_sec,
-                 st->st_mtim.tv_nsec, (intmax_t)st->st_ctim.tv_sec, st->st_ctim.tv_nsec);
+                 (uintmax_t)st->st_ino, (intmax_t)st->st_size, (intmax_t)modified.tv_sec,
+                 modified.tv_nsec, (intmax_t)changed.tv_sec, changed.tv_nsec);
     uint64_t h = hash_bytes(UINT64_C(14695981039346656037), identity, (size_t)n);
     h = hash_bytes(h, data, len);
     snprintf(out, 32, "%016" PRIx64, h);
@@ -194,37 +194,26 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
 
 json_t *bs_ff_profiles(bs_error *e)
 {
-    const char *home = getenv("HOME");
-    if (!home || !*home) {
-        bs_fail(e, BS_SOURCE, "HOME is not set; specify a profile directory");
+    json_t *roots = bs_firefox_registry_roots(e);
+    if (!roots)
         return NULL;
-    }
     json_t *out = json_array();
     if (!out) {
+        json_decref(roots);
         bs_fail(e, BS_IO, "Out of memory");
         return NULL;
     }
-    const char *suffixes[] = {".mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox",
-                              NULL};
-    for (size_t i = 0; suffixes[i]; ++i) {
-        char *root = join_path(home, suffixes[i]);
-        bool ok = root && read_registry(out, root, e);
-        free(root);
-        if (!ok) {
+    size_t index;
+    json_t *root;
+    json_array_foreach(roots, index, root)
+    {
+        if (!read_registry(out, json_string_value(root), e)) {
+            json_decref(roots);
             json_decref(out);
             return NULL;
         }
     }
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    char *config = xdg && *xdg ? strdup(xdg) : join_path(home, ".config");
-    char *root = config ? join_path(config, "mozilla/firefox") : NULL;
-    free(config);
-    bool ok = root && read_registry(out, root, e);
-    free(root);
-    if (!ok) {
-        json_decref(out);
-        return NULL;
-    }
+    json_decref(roots);
     /* A registry may be reachable through two aliases. Do not create ambiguity. */
     for (size_t i = 0; i < json_array_size(out); ++i) {
         for (size_t j = i + 1; j < json_array_size(out);) {
@@ -287,9 +276,35 @@ char *bs_ff_profile(const char *selection, bs_error *e)
                 bs_fail(e, BS_IO, "Out of memory");
         }
     } else if (found > 1) {
-        bs_fail(e, BS_USAGE, "Firefox profile selection is ambiguous; specify a directory");
+        bs_fail(e, BS_USAGE,
+                "Firefox profile selection is ambiguous; run profiles, then use --profile ID or "
+                "session --pick");
     } else
         bs_fail(e, BS_SOURCE, "No matching Firefox profile");
+    json_decref(profiles);
+    return result;
+}
+
+char *bs_ff_default_profile(bs_error *e)
+{
+    json_t *profiles = bs_ff_profiles(e), *item, *match = NULL;
+    if (!profiles)
+        return NULL;
+    size_t defaults = 0, i;
+    json_array_foreach(profiles, i, item)
+    {
+        if (json_is_true(json_object_get(item, "default"))) {
+            match = item;
+            defaults++;
+        }
+    }
+    char *result;
+    if (defaults > 1) {
+        bs_fail(e, BS_USAGE,
+                "Multiple default profiles; run profiles and use --profile ID or session --pick");
+        result = NULL;
+    } else
+        result = bs_ff_profile(defaults == 1 ? bs_str(match, "path") : NULL, e);
     json_decref(profiles);
     return result;
 }

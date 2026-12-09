@@ -1,4 +1,5 @@
 #include "bsess.h"
+#include "bsess_platform.h"
 #include <ctype.h>
 #include <curl/curl.h>
 #include <errno.h>
@@ -159,11 +160,9 @@ json_t *bs_read_json(const char *path, bs_error *e)
         used += (size_t)n;
     }
     struct stat after, current;
-    bool stable =
-        !fstat(fd, &after) && !lstat(path, &current) && st.st_dev == current.st_dev &&
-        st.st_ino == current.st_ino && st.st_size == after.st_size &&
-        st.st_mtim.tv_sec == after.st_mtim.tv_sec && st.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
-        st.st_ctim.tv_sec == after.st_ctim.tv_sec && st.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
+    bool stable = !fstat(fd, &after) && !lstat(path, &current) && st.st_dev == current.st_dev &&
+                  st.st_ino == current.st_ino && st.st_size == after.st_size &&
+                  bs_stat_times_equal(&st, &after);
     close(fd);
     if (!stable) {
         free(buffer);
@@ -209,36 +208,10 @@ bool bs_write_new(const char *path, const char *data, size_t n, bs_error *e)
 }
 char *bs_runtime_root(bs_error *e)
 {
-    const char *base = getenv("XDG_RUNTIME_DIR");
     char *root = NULL;
-    if (base && *base) {
-        struct stat st;
-        if (*base != '/' || lstat(base, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
-            (st.st_mode & 0077)) {
-            bs_fail(e, BS_PERMISSION, "XDG_RUNTIME_DIR must be an owned private directory");
-            return NULL;
-        }
-        if (asprintf(&root, "%s/bsess", base) < 0)
-            root = NULL;
-    } else {
-        const char *tmp = access("/tmp/opencode", W_OK | X_OK) == 0 ? "/tmp/opencode" : "/tmp";
-        if (asprintf(&root, "%s/bsess-%lu", tmp, (unsigned long)geteuid()) < 0)
-            root = NULL;
-    }
-    if (!root) {
-        bs_fail(e, BS_IO, "Out of memory");
+    int fd = bs_runtime_open(true, &root, e);
+    if (fd < 0)
         return NULL;
-    }
-    if (mkdir(root, 0700) && errno != EEXIST) {
-        bs_fail(e, BS_IO, "Cannot create runtime directory");
-        free(root);
-        return NULL;
-    }
-    struct stat st;
-    if (lstat(root, &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0077)) {
-        bs_fail(e, BS_PERMISSION, "Runtime directory is not owned and private");
-        free(root);
-        return NULL;
-    }
+    close(fd);
     return root;
 }

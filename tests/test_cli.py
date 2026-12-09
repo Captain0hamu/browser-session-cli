@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import struct
 import subprocess
 import sys
@@ -66,7 +67,7 @@ class CLI(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.profile = self.root / "profile"
         self.db = fixture(self.profile)
-        self.env = dict(os.environ, HOME=str(self.root))
+        self.env = dict(os.environ, HOME=str(self.root), TMPDIR=str(self.root))
         self.env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(self.root / "missing-session-bus")
         self.env.pop("XDG_RUNTIME_DIR", None)
 
@@ -84,7 +85,8 @@ class CLI(unittest.TestCase):
 
     def extract(self, *args):
         return self.run_cli("-b", "firefox", "--profile", str(self.profile),
-                            "--url", "https://example.test/app/page", "--format", "json", *args)
+                            "--url", "https://example.test/app/page",
+                            *(() if "--format" in args else ("--format", "json")), *args)
 
     def test_usage_and_mutually_exclusive(self):
         self.assertIn("Usage:", self.run_cli().stdout)
@@ -121,6 +123,35 @@ class CLI(unittest.TestCase):
         both = json.loads(self.extract("-acs").stdout)
         self.assertIn("cookies", both)
         self.assertIn("sessions", both)
+
+    def test_embedded_default_rules_and_explicit_overrides(self):
+        relocated = self.root / "relocated"
+        (relocated / "bin").mkdir(parents=True)
+        (relocated / "share" / "bsess").mkdir(parents=True)
+        executable = relocated / "bin" / "bsess"
+        shutil.copy2(BINARY, executable)
+        # A neighboring data file must not silently replace built-in defaults.
+        adjacent = relocated / "share" / "bsess" / "auth-patterns.json"
+        adjacent.write_text("not valid JSON")
+        command = [str(executable), "session", "--profile", str(self.profile),
+                   "https://example.test/app/page", "--json"]
+        result = subprocess.run(command, cwd=relocated, env=self.env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["count"], 3)
+        override = self.root / "patterns.json"
+        override.write_text(json.dumps({"schema_version": 1, "generic": {}, "frameworks": []}))
+        report = self.run_cli("session", "--profile", str(self.profile),
+            "https://example.test/app/page", "--json", "--patterns", str(override))
+        self.assertEqual(json.loads(report.stdout)["count"], 0)
+        env = dict(self.env, BSESS_PATTERNS=str(override))
+        result = subprocess.run(command, cwd=relocated, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["count"], 0)
+        for path in (adjacent, self.root / "missing-patterns.json"):
+            self.run_cli("session", "--profile", str(self.profile),
+                "https://example.test/app/page", "--patterns", str(path), code=3)
 
     def test_redaction_and_empty(self):
         text = self.extract("-acs", "--redact").stdout

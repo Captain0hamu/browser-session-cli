@@ -5,7 +5,273 @@
 実サイト手動確認の節に限り、ユーザーの明示許可を得て既存 Firefox profile を読み取った。
 実 Cookie/profile、account identity、応答 HTML は repo・検証ログへ保存していない。
 
-## 環境
+## P2 OS 境界・native target 追加検証（2026-12-09）
+
+追加依頼の [継続 goal](GOAL_REMAINING.ja.md) による検証。P1 の既存差分は維持した。
+今回観測した host は Linux 6.18.60 / x86_64 / NixOS 26.11。
+以下の過去の環境・kernel 記録を今回の観測として流用していない。
+Toolchain / libraries は同じ pinned flake から GCC 16.2.0、CMake 4.5.0、Ninja 1.13.2、
+SQLite 3.54.0、LZ4 1.10.0、Jansson 2.15.1、curl 8.23.0、OpenSSL 3.5.9、GIO 2.90.1。
+
+### P2a: Linux adapter と temporary path
+
+`src/process_linux.c` と `include/bsess_process.h` へ process identity / pidfd signal /
+direct-child cleanup / subreaper / getrandom / pipe2 / binary 探索を移した。
+`src/platform_posix.c` と `include/bsess_platform.h` へ stat timestamps / identity、RSS KiB、
+self executable / Firefox registry roots、runtime の create / read-only policy を分離した。
+現在は Linux のみを実装し、他 OS は configure 時に unsupported とする。
+
+`XDG_RUNTIME_DIR` → `TMPDIR` → `/tmp` の明示された選択に統一した。
+本体・completion・tests・manual checker から開発用 temporary directory の必須条件を取り除いた。
+Completion は同じ policy の read-only mode を使い、不在でも directory を作らない。
+Configured path の不正、unsafe permissions、symlink（末尾 slash 付きも含む）は黙って fallback しない。
+既存 file generation の hash 入力・namespace / DB+WAL / source / unknown 契約は変更していない。
+
+再現:
+
+```bash
+nix develop -c cmake -S . -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release
+nix develop -c cmake --build build-native -j4
+nix develop -c ctest --test-dir build-native --output-on-failure
+nix develop -c cmake -S . -B build-asan -G Ninja -DBSESS_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+nix develop -c cmake --build build-asan -j4
+nix develop -c ctest --test-dir build-asan --output-on-failure
+```
+
+Release 21.61秒、ASan/UBSan 34.91秒:
+
+```text
+100% tests passed out of 9
+```
+
+Python test methods は122（P1 の115 + runtime6 + manual temp policy1）。
+別に native process adapter harness 一つを実行した。
+
+```text
+process adapter: pipes/random/identity/pidfd/zombies/subreaper cleanup PASS
+```
+
+Native harness は mismatched start-time への SIGKILL を拒否し、正しい own child を pidfd で停止、
+zombie を dead と判定、group を離れた adopted descendant を subreaper が回収することを検査した。
+新規 runtime tests は TMPDIR、XDG 優先、0700 child、owned / sticky shared base、不正設定・
+symlink・unsafe permissions の拒否、completion の非作成を合成 metadata だけで検査した。
+Manual checker は引き続き opt-in で、実サイト・既存 user profile を今回実行していない。
+
+同じ三つの実 browser smoke を Release / ASan・UBSan の両 binary で再実行した:
+
+```bash
+nix develop .#browsers -c python3 tests/smoke_live.py build-native/bsess --browser firefox
+nix develop .#browsers -c python3 tests/smoke_live.py build-native/bsess --browser chrome
+nix develop .#browsers -c python3 tests/smoke_chrome_offline.py build-native/bsess
+# build-native を build-asan に置き換え、同じ3 commands を実行。
+```
+
+Firefox 161.0 / geckodriver 0.37.1、実 Google Chrome 158.0.8127.88。
+Live scope/value/source parity、browser inference、Cookie lifetime / HttpOnly、persisted Firefox、
+Chrome schema24/v11 + isolated actual Secret Service、fixture session reuse / revoke、
+owned stop / temporary cleanup がすべて PASS。
+
+P3 前の現状確認として `readelf -l -d build-native/bsess` を実行した。
+Interpreter / RUNPATH はまだ Nix store を参照し、SQLite / LZ4 / Jansson / curl / OpenSSL /
+GIO / GObject / GLib / libc の shared NEEDED がある。
+P2a の成功を自己完結配布 executable 完成とは扱わない。
+
+### P2b: Linux/Debian x86_64
+
+P2 snapshot を pinned Debian linux/amd64 の native dependencies で build した。
+実 browser は non-root、container-local `seccomp=unconfined` / shm-size1g を使用。
+Default Docker seccomp 下で user namespace 操作が EPERM、緩和後は成功したことを先に確認した。
+これは disposable container のみの設定で、host sandbox / NixOS は変更せず `--no-sandbox` も使っていない。
+Base image は `debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`。
+Image digest は base filesystem の pin であり、apt repository の全 package pin ではない。
+
+再現 helper は browser download の SHA-256 を検証し、source を read-only mount、
+container 内に copy して Release / ASan・UBSan を build する。
+
+```bash
+sh tools/test-debian.sh
+```
+
+Observed: GCC14.2.0-19、CMake3.31.6-2、glibc2.41-12+deb13u6、curl8.14.1-2+deb13u7（ws/wss probe成功）、
+Firefox153.8.0esr、geckodriver0.37.1、実 GoogleChrome158.0.8127.88 / CDP1.3、
+gnome-keyring48.0-1、D-Bus1.16.6-0+deb13u1。
+Release24.40秒 / ASan32.62秒で9 suites成功、122 Python methods + native harness、skip0。
+両 build で Firefox / Chrome live、Firefox persisted offline、Chrome v11/schema24 + 実 keyring、
+fixture session restore/revoke、source不変、cleanup がすべて PASS。
+Debian ELF interpreter は `/lib64/ld-linux-x86-64.so.2`、Nix paths / RPATH / unresolved libraries はなかった。
+Dynamic Debian artifact の成功であり、別 kernel / CPU / standalone 配布の成功ではない。
+Helper 実行中の編集と umask 下の helper read permissions による runner failures は修正し、最終 exit0を確認した。
+記録: private `/tmp/opencode/bsess-debian.nT4XoH/logs/` の source hashes、package versions、全 test / smoke / ELF logs。
+
+## P3 static candidate 追加検証（2026-12-09）
+
+技術 candidate を build・検証したが、本体 license / 全 static notices / LGPL source・relink 材料が
+未確定のため、配布 gate は未完了。新規 LICENSE や remote release は作成していない。
+
+```bash
+sh tools/build-portable.sh
+```
+
+Pinned flake の musl/static target、native C17 core と既存 library/API を維持した。
+Default rules は CMake が `data/auth-patterns.json` から byte array を生成して内蔵。
+移設した executable の隣に不正 rules file を置いても default は成功し、
+明示 `--patterns` / `BSESS_PATTERNS` override は動作、不正・不在 override は拒否する新規 test を追加した。
+この source の通常 Release / ASan・UBSan も9 suites成功（22.08秒 / 36.84秒、123 Python methods + native harness）。
+
+```text
+Size:    18216840 bytes
+SHA256:  db9018a9830bc8a731ac2e7164516319ef972eafea08e4721f9323fb0d6366dc
+ELF:     EXEC; no PT_INTERP, dynamic section, DT_NEEDED, RPATH or RUNPATH
+Stack:   GNU_STACK RW, non-executable
+Rebuild: identical bytes after clean-source and Git-visible staging builds
+```
+
+Host static candidate: binary-driven101 methods + synthetic checker guards11 =112成功、skip0。
+`test_offline_extra.py` は別 native driver を compile するため、static candidate の method 数へは算入しない。
+Python のみを加えた fresh Debian base で single binary + synthetic CLI harness の14 methods成功。
+Browser用 Debian image では binary と synthetic tests だけを read-only mount、
+`/nix/store` / `/src` がないことを前後で確認した。
+Host / Debian の両方で Firefox、実 Chrome live、Chrome offline/keyring の各3 smokesが成功。
+Browser / driver / keyring は external runtime のまま。既存 profile・実サイトは使っていない。
+Dependency-origin store文字列は binary に残るが、上記の実行経路では storeなしで成功した。
+
+初回 host Chrome launch の失敗も記録した。追加の controlled 8 trials では dynamic/static とも
+219文字TMPDIRで失敗、40文字TMPDIRでは成功し、約240文字runtime path自体は成功した。
+短い private TMPDIR で live/offline smoke を再実行して通過。Static固有の regression とは判定しない。
+Chrome内部の failure mechanism / 最大許容長は未特定で、[配布資料](DISTRIBUTION.ja.md) に制約を記録した。
+
+同 host、10,000 synthetic DB rows / 1,000一致、20 fresh processes:
+
+| metric | static candidate |
+|---|---:|
+| Query warm median / p95 | 13.20 / 14.07 ms |
+| Data-cache eviction要求 median / p95 | 14.72 / 15.85 ms |
+| Warm CPU median | 11.10 ms |
+| Warm peak RSS最大 | 27,384 KiB |
+| `--help` startup、50回 median / p95 | 1.946 / 2.311 ms |
+
+Eviction は advisory。別時点の dynamic baseline との差を speedup として主張しない。
+再現 query: `python3 tests/benchmark.py CANDIDATE/bin/bsess --rows 10000 --rounds 20`。
+Private evidence: `/tmp/opencode/bsess-static-runtime-hw7ofz17/REPORT.md` と各 synthetic logs。
+最終通常 build の再回帰も Release21.78秒 / ASan34.67秒で9 suites成功。
+全 local Markdown links74件の file/anchor 欠落0、C/header formatting、shell syntax、diff whitespace も通過した。
+
+## P1 UX 追加検証（2026-12-09）
+
+今回の source から再 build・再実行した記録。下記以外の過去の成功を今回の結果には転用していない。
+開始時の `git status --short` は空。Installed `$HOME/.local/bin/firefox-local` の source、
+`--help` / `session --help` だけを読み取り参照し、installation は変更していない。
+通常の user profile / 実サイト / 明示手動 checker は今回実行していない。
+
+### Build と synthetic regression
+
+```bash
+nix develop -c cmake -S . -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release
+nix develop -c cmake --build build-native -j4
+nix develop -c ctest --test-dir build-native --output-on-failure
+nix develop -c cmake -S . -B build-asan -G Ninja -DBSESS_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+nix develop -c cmake --build build-asan -j4
+nix develop -c ctest --test-dir build-asan --output-on-failure
+```
+
+両 build が成功し、空一覧 cache の修正後も Release 21.37秒、ASan/UBSan 33.59秒で以下を観測した。
+
+```text
+100% tests passed out of 7
+```
+
+| suite | test methods |
+|---|---:|
+| CLI integration | 13 |
+| UX（新規） | 18 |
+| Bash/Zsh/Fish completion | 16 |
+| Firefox offline extra | 11 |
+| Live protocol / lifecycle（UX 3件追加） | 19 |
+| Chrome offline / isolated key storage | 28 |
+| Manual checker synthetic guards | 10 |
+| 合計 | 115 |
+
+UX tests は以下を実行した。Subtests は method 数へ別加算していない。
+
+- `session` / `cookies` preset と旧 `extract` の envelope keys、scope と全 record の一致。
+  新 preset と旧 flags の混在・target 不足・重複 URL・format 競合・未知 backend を値なしで拒否。
+  Options の command 前後、positional URL / `--url`、`--json` を検査。
+- Firefox 一意候補・一意 default、default 複数・default なしの複数候補、明示 profile 選択。
+  Backend の旧 `bs_ff_profile` 契約は維持し、新入口だけ default resolver を使う。
+- 正式 ID と短 ref、300秒期限・未来 timestamp・cache 不在・profile/context/snapshot mismatch、
+  cache の0600/0700、symlink / unsafe permissions 拒否、cache に URL/title/path/値がないこと。
+  空の context/profile 一覧でも cache を置換し、前の一覧の ref を拒否する回帰を追加。
+- Exact Cookie name、同名の異なる path の保持、0件、unknown lifetime / expiry、未取得との区別。
+- 実 PTY（32 columns）/ pipe、Unicode、長い URL、空 title、ESC / OSC / C1 / 改行の escape。
+  TTY auto / 非空・空 `NO_COLOR` / `TERM=dumb` / explicit always・never。
+  JSON / NDJSON / URL 一行出力 / 0600 output file は always でも ANSI-free。
+- Picker の成功・profile→tab・非 TTY・q・空入力・EOF・無効番号、選択中の snapshot 変更を拒否。
+  FIFO の Cookie DB によって、help / metadata / cancel が DB を開かないことを検査。
+  Fake browser 起動 marker は全 UX tests で作成されなかった。
+- Managed protocol fixture の tabs/urls は metadata method のみ、help/completion は接続なし。
+  Session/cookies は従来の scoped Cookie protocol を使い、unknown 値を保持。
+
+実 shell 確認（`nix develop` 内、skip なし）:
+
+```text
+GNU bash, version 5.3.20
+zsh 5.9.2
+fish, version 4.9.3
+Ran 16 tests in 14.687s
+OK
+```
+
+`tests/test_completion.py` は registry 候補のほか Bash readline / Zsh ZLE の実 TAB 挿入、
+Fish の実 completion、新 commands / `--json` / `--pick` / `--name` / `--color` を検査した。
+旧 tests の default format / timeout を helper が二重挿入していた箇所は、
+override 指定時に default を付加しない形へ修正。相反する重複を黙って上書きする動作は採用しない。
+
+### 専用 browser / keyring smoke
+
+```bash
+nix develop .#browsers -c python3 tests/smoke_live.py build-native/bsess --browser firefox
+nix develop .#browsers -c python3 tests/smoke_live.py build-native/bsess --browser chrome
+nix develop .#browsers -c python3 tests/smoke_chrome_offline.py build-native/bsess
+nix develop .#browsers -c python3 tests/smoke_live.py build-asan/bsess --browser firefox
+nix develop .#browsers -c python3 tests/smoke_live.py build-asan/bsess --browser chrome
+nix develop .#browsers -c python3 tests/smoke_chrome_offline.py build-asan/bsess
+```
+
+Firefox 161.0 / geckodriver 0.37.1、実 Google Chrome 158.0.8127.88 / CDP 1.3。
+Release と ASan/UBSan の両方で以下を観測した。
+
+```text
+Firefox live + persisted offline parity     PASS
+Google Chrome live parity                  PASS
+P1/legacy scope-values-source equality     PASS
+Manifest browser inference / urls / name   PASS
+Owned stop + temporary cleanup             PASS
+Chrome offline schema24 / v11              PASS
+Secret Service / authorized read           PASS
+P1_legacy_scope_values_source              PASS
+Fixture session reuse / revoke / cleanup   PASS
+```
+
+Chrome は protocol Cookie 列挙順が呼出し間で変わるため、smoke 比較を record 全 field の一致を
+保った順序非依存比較に修正した（URL 一覧の順序保持 tests は別に維持）。
+初回の順序依存 assertion は失敗し、修正後に再実行して通過した。
+Fixture の persistent expiry も固定し、favicon 再取得で Max-Age 起点が変わらないようにした。
+Cookie の値や失敗時の record はログに出していない。
+Chrome offline は独立 D-Bus / HOME / keyring / temporary browser と loopback site の合成 session。
+既存の fixture 再利用・未認証対照・revoke 後拒否・元 source 不変の checks も両 build で通過した。
+これを本体の server validation 成功へ変更していない。
+
+### P1 完了と残る境界
+
+新しい最短入口は `bsess tabs` → `bsess urls` / `bsess session --tab REF` /
+`bsess cookies --tab REF --name sessionid`。今回の target は Linux/NixOS x86_64 のみ。
+P2 の別 OS/arch、P3 の自己完結 binary、P4 の改名、P5 の installer / release は未実装・未検証。
+実 KWallet daemon の認可、外部サイト、別 browser build の互換性は今回の検証に含めない。
+P1 の受入 gate で停止し、後続段階は [ROADMAP](ROADMAP.ja.md) の別 goal とする。
+変更文書の local Markdown links は60件を検査し、参照 file / anchor の欠落は0件。
+変更した C source / header の `clang-format --dry-run --Werror` と `git diff --check` も通過した。
+
+## Baseline 環境（P1 と同じ pinned flake）
 
 - Linux 6.18.65 / x86_64 / NixOS。
 - Nixpkgs: `e713fda5ec9fad59317d86214b1ee646a11896ea` (`flake.lock`)。
