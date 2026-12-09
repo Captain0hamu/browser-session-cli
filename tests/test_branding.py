@@ -98,6 +98,27 @@ class Branding(unittest.TestCase):
                                         capture_output=True, text=True, timeout=20)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_build_metadata_rejects_unsafe_or_unverified_values(self):
+        root = Path(__file__).resolve().parents[1]
+        project = self.root / "manifest-project"
+        (project / "cmake").mkdir(parents=True)
+        (project / "include").mkdir()
+        for filename in ("sync_brand.cmake", "brand.h.in"):
+            shutil.copy2(root / "cmake" / filename, project / "cmake" / filename)
+        cases = ({"schema_version": 2}, {"schema_version": "1"}, {"name": "../../outside"},
+                 {"legacy_name": RELEASE["name"]}, {"env_prefix": "lowercase"},
+                 {"runtime_namespace": "../runtime"}, {"version": "latest"},
+                 {"repository": "not/a/repository"}, {"supported_targets": ["darwin-arm64"]},
+                 {"supported_targets": {"0": "linux-x86_64"}})
+        for change in cases:
+            with self.subTest(change=change):
+                (project / "release.json").write_text(json.dumps(dict(RELEASE, **change)))
+                result = subprocess.run(["cmake", "-P", str(project / "cmake" / "sync_brand.cmake")],
+                                        cwd=project, env=self.env, capture_output=True, text=True,
+                                        timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((project / "include" / "bsess_brand.h").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
