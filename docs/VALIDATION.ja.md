@@ -5,6 +5,54 @@
 実サイト手動確認の節に限り、ユーザーの明示許可を得て既存 Firefox profile を読み取った。
 実 Cookie/profile、account identity、応答 HTML は repo・検証ログへ保存していない。
 
+## P3 material・P4 local 移行の追加検証（2026-12-09）
+
+正式名 `seshpeek`、version0.3.0、legacy `bsess` の local unit を検証した。
+既存の P1 / P2 / P3 記録の旧名・version・commands・hash はそのまま残す。
+本節の runtime / relink 結果は main session が実行・確認した結果の集約であり、docs 作業で再実行したとは扱わない。
+
+### Canonical build と回帰
+
+- Fresh `build-migration` の canonical target と legacy `--target bsess` の build が成功。
+- Release は13 suites成功、29.74秒。ただしこの実行は installer の追加 fault-test 修正前の snapshot。
+- ASan/UBSan は `-E installer` で12 suites成功、44.13秒。
+  Installer agent が4件の SIGKILL / rollback tests を修正中のため除外した。
+  この結果を最終 installer suite や全13 suitesの最終成功とは扱わない。
+- Release と ASan/UBSan の各 binary で、専用 Firefox live、実 Google Chrome live、
+  Chrome offline / isolated actual keyring の3 smokesずつがすべて成功。
+- Branding と既存回帰 tests で正式名 / version、旧 entrypoint、環境変数の新名優先・旧名 fallback、
+  machine schema / exit categories、同一 runtime と completion の互換範囲を回帰確認した。
+  KWallet は synthetic API tests と実 Secret Service smoke を区別し、実 KWallet 認可 UI 成功を主張しない。
+
+### 最終 static artifact と material
+
+```text
+Output:  /nix/store/9dhxnan1yzvapyd9b0n5b27dwzg9qz68-seshpeek-portable-static-x86_64-unknown-linux-musl-0.3.0
+Binary:  bin/seshpeek
+Size:    18292784 bytes
+SHA256:  a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63
+```
+
+Source の最終 core はこの artifact の material に含む source bytes と対応する。
+Parent が確認した最終 material は private `/tmp/opencode/sesh-final.goFaht/materials/`。
+`export.log` は28 source components / 41 linker inputs、inventory の component notice entries は212件。
+別途 GPL-3.0 / LGPL-3.0 texts を含め、notice directory の実 file 数は214件。
+Application objects は12個。Corresponding source / patches / derivations / build recipes と、
+static GNU ld2.46を含む relink bundle を export した。
+
+`relink.log` で pristine archive と modified GLib archive の両 relink を確認し、
+それぞれ14 synthetic CLI testsが成功した。Modified wrapper の symbol も検査した。
+Supporting linker は本体とは別の GPL-3.0-or-later tool とし、対応 source / patches / recipes を含める。
+同梱 linker による relink は Nix / compiler を要しないが、検証 script は Python3 / cc / ar / nm / objcopy を使う。
+これは P3 technical material gate の成功であり、包括的な法的適合性・別 linker / 別 OS の成功を保証しない。
+
+### 未完了の公開 gate
+
+P4 local 移行回帰は通過したが、remote はまだ `Captain0hamu/browser-session-cli`。
+`Captain0hamu/seshpeek` への remote 改名・push・release 公開を本節の成功に含めない。
+P5 installer transaction の SIGKILL / rollback tests と最終全 suite は進行中。
+公開 asset / checksum / installer の取得経路もまだ公開済みとはしない。
+
 ## P2 OS 境界・native target 追加検証（2026-12-09）
 
 追加依頼の [継続 goal](GOAL_REMAINING.ja.md) による検証。P1 の既存差分は維持した。

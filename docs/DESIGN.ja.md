@@ -6,7 +6,7 @@ Status: P1 を含む source 構成の説明。P1 の今回の回帰 gate は通�
 
 ## 現在地
 
-- Native C17 / 正式名 `seshpeek`、legacy entrypoint `bsess` への P4 移行中。
+- Native C17 / 正式名 `seshpeek`、legacy entrypoint `bsess` の local 移行回帰は通過。
   [release.json](../release.json) を名前・version の正とし、互換方針は [MIGRATION](MIGRATION.ja.md)。
 - 実測環境は Linux/NixOS x86_64。macOS・他 architecture の対応完了とは扱わない。
 - Firefox offline / managed live、Google Chrome managed live / 条件付き offline を持つ。
@@ -42,7 +42,8 @@ P1 は用途別 presentation と選択補助を分離した。Legacy / lifecycle
 JSON encoding は `main.c` に残る。継続 P2a で Linux process / file / path / units を adapter へ抽出した。
 現在の adapter は Linux のみ。Protocol と supervisor orchestration は `live.c` に維持し、
 Darwin 移植や依存 library 置換の完了とは扱わない。P3 candidate は既存 libraries を static link し、
-default rules を内蔵する。通常の dynamic Nix package と配布 gate 未完了の candidate は区別する。
+default rules を内蔵する。Source / notices / relink material の技術 gate は通過した。
+通常の dynamic Nix package、static artifact、公開 release の gate は区別する。
 
 用途別 `session` / `cookies` は fetch+session / all+cookie の preset。
 新しい入口は Firefox と一意な default/profile を選び、明示 instance では検証済み browser を使う。

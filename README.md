@@ -5,7 +5,7 @@ Linux/NixOS 向け native C17 ツール `seshpeek` です（旧名 `bsess`）。
 Cookie records と認証・CSRF の関連候補を、URL/tab/context に限定して出力します。
 HTTP の認証付き操作は行いません。Browser 制御は専用 instance の起動・終了までです。
 
-**現在は0.3.0への移行作業中で、公開 release / installer の配布開始を示すものではありません。**
+**0.3.0の local 移行検証は完了していますが、公開 release / installer の配布開始を示すものではありません。**
 正式名・version・配布 target の定義は [release.json](release.json)。本体は [MIT](LICENSE) です。
 旧名互換、環境変数、runtime の維持方針は [移行ガイド](docs/MIGRATION.ja.md) を参照してください。
 Remote repository はまだ `Captain0hamu/browser-session-cli` で、`Captain0hamu/seshpeek` は移行先です。
@@ -133,8 +133,8 @@ GitHub での読み取り・別 Firefox への限定復元の結果と手順は
 友人の端末では、まず [OS/CPU 対応表](docs/PORTABILITY.ja.md) と synthetic tests を確認してください。
 現行版は macOS 未対応で、Nix build の executable 単体コピーによる配布にも対応していません。
 別 target の Linux static candidate は `sh tools/build-portable.sh` で build できます。
-改名前 candidate の単体移設と実 browser/keyring は検証済みですが、notices / relink material の
-配布 gate は未完了です。本体 MIT は承認済みですが、依存 material の最終照合は別 gate です。
+改名前 candidate の単体移設と実 browser/keyring、0.3.0の source / notices / relink material の
+技術検証を完了しました。本体 MIT と依存の条件は別で、公開 asset と installer の gate は残っています。
 [配布 candidate](docs/DISTRIBUTION.ja.md) を参照してください。
 
 ## 資料
@@ -171,8 +171,9 @@ P1 の CLI / help / terminal UX は実装し、今回の Release / ASan・UBSan�
 実 Bash/Zsh/Fish、専用 Firefox / 実 Google Chrome の回帰 gate を通過しました。
 検証済みの範囲は [検証記録](docs/VALIDATION.ja.md) の実測だけを参照してください。
 追加依頼により P2a と Linux x86_64 の NixOS / native Debian gate を通過しました。
-P3 は static candidate の技術検証まで進み、本体 MIT を採用しました。配布 material の gate は作業中です。
-P4 は正式名 `seshpeek` / legacy `bsess` の移行を実装中、P5 installer / release も作業中です。
+P3 は本体 MIT を採用し、最終 static artifact に対応する source / notices / pristine・modified GLib relink を検証しました。
+P4 は正式名 `seshpeek` / legacy `bsess` の local 移行検証を完了しました。Remote 改名・公開は未実施です。
+P5 は installer transaction の SIGKILL / rollback tests を修正・検証中で、公開 gate は未完了です。
 現行版の build / tests と公開 gate の成功は、完了した実測だけを記録します。
 資料の入口は [docs/README.ja.md](docs/README.ja.md)、
 Active goal 本文は [docs/GOAL_REMAINING.ja.md](docs/GOAL_REMAINING.ja.md)。

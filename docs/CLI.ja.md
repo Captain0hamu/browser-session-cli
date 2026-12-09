@@ -4,7 +4,7 @@
 `fetch` は情報抽出であり、HTTP 認証リクエストを送るコマンドではない。
 実機検証結果と未対応事項は `VALIDATION.ja.md` に別記する。
 P1 の用途別コマンド・color / help は実装・回帰 gate 通過済み。
-現在は0.3.0への P4 移行中で、新名の回帰完了はまだ主張しない。
+0.3.0の P4 local 移行回帰は完了。Remote 改名 / release 公開と installer transaction の gate は別。
 [移行方針](MIGRATION.ja.md)、[UX 仕様](UX.ja.md) と実測記録を区別する。
 
 ## Build / install

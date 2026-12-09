@@ -69,9 +69,9 @@ executable 単体を別端末にコピーして動く配布 artifact ではな�
 Native Debian build の成功も、依存 library がない端末へ同じ ELF を配布できる保証ではない。
 P3 candidate は rule DB を内蔵し、musl/static libraries による単一 executable を build した。
 Nix store / source 不在 Debian での移設・実 browser / keyring も検証した。
-ただし dependency 由来の store 文字列は残り、全 transitive notices /
-LGPL の source・relink 材料を含む配布 gate は未完了。通常の Nix package と candidate は別物。
-本体 [MIT](../LICENSE) は承認済み。依存の配布 material の照合完了を先取りして公開しない。
+ただし dependency 由来の store 文字列は残る。0.3.0の source / notices / LGPL relink 材料の技術 gate は通過した。
+通常の Nix package と static artifact、公開 release は別物。
+本体 [MIT](../LICENSE) は承認済み。P5 installer transaction と公開 gate の完了を先取りしない。
 
 ## 未対応・未検証
 

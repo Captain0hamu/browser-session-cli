@@ -22,6 +22,11 @@ MIT、BSD、curl、Apache、public-domain dedication 等の notice と、GLib/GO
 4. 材料からの relink を実行し、対象 artifact との対応・再実行を確認する。
 5. Binary だけでなく必要 material の取得経路も維持し、公開 release に対応付ける。
 
-**2026-12-09 時点で新しい配布 material の gate は作業中。**
-Exporter や manifest を用意しただけで、complete / compliant / relink verified と表現しない。
-過去の static candidate の runtime 成功は、この material gate や新名0.3.0の成功の代替ではない。
+**2026-12-09 時点で0.3.0の配布 material の技術 gate は通過。公開 gate は未完了。**
+28 source components の inventory、212 component notice files、source / patches / recipes、
+41 link inputs、12 application objects と static GNU ld2.46 を export した。
+Component notices に加えて GPL-3.0 / LGPL-3.0 の license texts も同梱する。
+Pristine と modified GLib archive の両 relink で、14 synthetic CLI tests がそれぞれ成功した。
+これは技術 material の確認であり、全世界の法的適合性を保証するものではない。
+Supporting linker の GPL-3.0-or-later と対応 source / patches は、本体 MIT と分離して保持する。
+詳細・artifact hash・観測範囲は [検証記録](VALIDATION.ja.md) を参照する。

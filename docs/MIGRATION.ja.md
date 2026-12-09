@@ -1,6 +1,6 @@
 # seshpeek への移行
 
-更新: 2026-12-09。**P4 実装中の互換方針であり、回帰 gate 通過・公開 release の記録ではない。**
+更新: 2026-12-09。**P4 local 移行回帰 gate は通過。Remote 改名・release 公開は未完了。**
 実測は [VALIDATION](VALIDATION.ja.md)、配布 gate は [DISTRIBUTION](DISTRIBUTION.ja.md) を参照する。
 
 ## 正式名と定義元
@@ -57,5 +57,6 @@ Caller identity は正式名 `seshpeek` を使い、通常の新しいアプリ�
 
 過去の P1 / P2 / P3 検証にある `bsess`、version、commands、hash は当時の事実として維持する。
 旧 artifact の成功・hash を新 `seshpeek` artifact の証拠に転記しない。
-Remote rename / redirects / release URLs の更新、配布 material 照合、installer / release 公開は別 gate。
+0.3.0の配布 material / relink の技術検証は完了した。
+Remote rename / redirects / release URLs の更新、installer transaction / release 公開は別 gate。
 定義内の予定 repository 名だけで URL が実在する・asset を取得できるとは判断しない。

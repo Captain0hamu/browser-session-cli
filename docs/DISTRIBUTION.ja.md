@@ -1,9 +1,9 @@
 # P3: Linux x86_64 配布 candidate
 
-状態: **技術 candidate は build / runtime 検証済み。公開・配布 gate は未完了。**
-本体 [MIT](../LICENSE) は明示承認済み。Static transitive dependency の全 notices と LGPL の
-source / relink 材料を整備中で、新 material の検証 gate は未完了。現段階で release asset を公開しない。
-以下のサイズ・hash・runtime 測定は改名前の `bsess` candidate の記録で、0.3.0の測定ではない。
+状態: **0.3.0の static artifact / 配布 material の技術 gate は通過。公開 gate は未完了。**
+本体 [MIT](../LICENSE) は明示承認済み。対応 source / patches / notices / objects / linker を export し、
+pristine と modified GLib relink を検証した。包括的な法的適合性の保証ではない。
+Installer transaction と remote 改名・公開 gate は残っており、公開 release asset はまだない。
 
 ## Build
 
@@ -11,7 +11,7 @@ source / relink 材料を整備中で、新 material の検証 gate は未完了
 sh tools/build-portable.sh
 ```
 
-出力は Nix store の candidate directory。`bin/bsess` が単一 executable で、wrapper はない。
+出力は Nix store の candidate directory。`bin/seshpeek` が単一 executable で、`bin/bsess` は同じ binary への互換入口。
 通常の `nix build` の dynamic package とは別に、pinned flake の `.#portable` を使用する。
 Helper は Git-visible files（tracked と非 ignored untracked）のみを private staging directory へ移し、
 ignored browser/profile/export/build data を flake input に取り込まない。Host の installation は変更しない。
@@ -20,10 +20,38 @@ ignored browser/profile/export/build data を flake input に取り込まない�
 C17 core / SQLite / LZ4 / Jansson / curl（WebSockets 有効）/ OpenSSL / GIO を維持し、
 musl/static build にした。TLS verification / Cookie scope / OS key authorization の削除はない。
 Default auth patterns は `data/auth-patterns.json` から CMake が byte array を生成して内蔵する。
-`--patterns` / `BSESS_PATTERNS` は引き続き明示 override とし、不正時の fallback はしない。
+`--patterns` / `SESHPEEK_PATTERNS`（未設定時は旧 `BSESS_PATTERNS`）は明示 override とし、不正時の fallback はしない。
 Default の隣接 file / source / install prefix の暗黙探索は廃止した。
 
-## 測定した candidate
+## 0.3.0の最終 artifact と material
+
+```text
+Architecture: Linux x86_64, musl static
+Size:         18292784 bytes
+SHA-256:      a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63
+```
+
+対応する material は `tools/export-portable.py` で export する。Build/export 用には Nix / Python 等が必要だが、
+installed CLI の runtime 依存ではない。Export 先は新規 directory を指定する。
+
+```bash
+python3 tools/export-portable.py /path/to/portable-output /path/to/new-materials
+sh /path/to/new-materials/relink/relink.sh
+sh /path/to/new-materials/verify-relink.sh seshpeek
+```
+
+28 source components、212 component notice files、41 link inputs、12 application objects を収録した。
+GPL-3.0 / LGPL-3.0 texts は別途同梱。Inventory は final link inputs / source archives / patches / recipes と対応する。
+Relink は同梱の static GNU ld2.46を使い、Nix / compiler を必要としない。
+検証 script は Python3 / cc / ar / nm / objcopy を必要とし、pristine と modified GLib archive からの
+両 relink で14 synthetic CLI testsずつ成功した。Shipped inputs 自体は書き換えない。
+別 linker の互換性は保証せず、Debian の古い ld による offline test failure の内部原因は未特定。
+Supporting linker の source / patches / recipes と GPL 条件は MIT 本体から分離して保持する。
+最終 artifact の source bytes、material と relink の記録は [VALIDATION](VALIDATION.ja.md) を参照する。
+
+## 改名前に測定した candidate（歴史的記録）
+
+以下は旧 `bsess` candidate の測定で、0.3.0の hash・runtime 実測へ読み替えない。
 
 ```text
 Architecture: Linux x86_64, musl static
@@ -52,8 +80,8 @@ Source / store がない Debian の検査は、下記の実行経路に必須の
 | 操作 | 外部要件 |
 |---|---|
 | Help / completion / Firefox offline | Linux x86_64 kernel、通常の filesystem / permissions。値取得はユーザーが指定した profile |
-| Firefox managed live | 実 Firefox と geckodriver。PATH または `BSESS_FIREFOX_BINARY` / `BSESS_GECKODRIVER_BINARY` |
-| Chrome managed live | 実 Google Chrome。PATH または `BSESS_CHROME_BINARY`。通常の browser sandbox / display または headless |
+| Firefox managed live | 実 Firefox と geckodriver。PATH または `SESHPEEK_FIREFOX_BINARY` / `SESHPEEK_GECKODRIVER_BINARY`（旧 `BSESS_*` fallback） |
+| Chrome managed live | 実 Google Chrome。PATH または `SESHPEEK_CHROME_BINARY`（旧 `BSESS_*` fallback）。通常の browser sandbox / display または headless |
 | Chrome offline encrypted records | Supported schema/cipher と、稼働中で認可済みの通常の session D-Bus / Secret Service または KWallet |
 
 Browser / driver / keyring は executable に内蔵しない。管理者の system 設定も変更しない。
@@ -65,13 +93,13 @@ Chrome が private endpoint を出さない場合は通常の sandbox 等に加�
 
 ## License / notices gate
 
-以下は直接依存について確認した一次資料であり、**全 static closure の配布 inventory ではない**。
-最終 link に入る transitive code / compiler runtime / libc 等は別に照合し、実際の source / patches /
-build flags と配布物を対応付ける。
+以下は直接依存について確認した一次資料であり、**この表だけを全 static closure の配布 inventory としない**。
+最終 link に入る transitive code / compiler runtime / libc 等は export の `inventory.json` と source / patches /
+build recipes に対応付けた。各 source 内の per-file notices も保持する。
 
 | Component | 確認した条件・一次資料 |
 |---|---|
-| SQLite 3.54.0 | Library の public-domain dedication。[Copyright](https://sqlite.org/copyright.html)。Pinned archive の notice 照合は残る |
+| SQLite 3.54.0 | Library の public-domain dedication。[Copyright](https://sqlite.org/copyright.html)。Pinned source の `LICENSE.md` と headers を保持 |
 | LZ4 1.10.0 library | BSD-2-Clause。[lib/LICENSE](https://raw.githubusercontent.com/lz4/lz4/v1.10.0/lib/LICENSE)。CLI 側の GPL code と区別 |
 | Jansson 2.15.1 | MIT と dtoa.c の Lucent notice を含む完全な [LICENSE](https://raw.githubusercontent.com/akheron/jansson/v2.15.1/LICENSE) |
 | curl 8.23.0 | Pinned archive の `COPYING` を確認。Copyright / permission notice を維持 |
@@ -82,6 +110,6 @@ build flags と配布物を対応付ける。
 Library modification / debugging / relink の権利と対応 material を維持する必要がある。
 依存の license は本体 license を自動的に選択するものではない。
 
-本体 MIT の承認待ちは解消済み。配布 material を確定し、新しい artifact と照合してから
-P4 の改名回帰・P5 の asset / installer / publication gate を完了させる。
+本体 MIT の承認待ち、P3 material の技術 gate、P4 local 改名回帰は完了。
+P5 の transaction / asset / installer / publication gate は別に完了させる。
 詳細は [third-party policy](THIRD_PARTY.ja.md) と [移行ガイド](MIGRATION.ja.md) を参照する。

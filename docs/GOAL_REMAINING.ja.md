@@ -24,7 +24,8 @@ P1 の既存差分を維持し、[ROADMAP](ROADMAP.ja.md) の順に実装・実�
 - 正式名は `seshpeek`、legacy entrypoint は `bsess`、version は0.3.0。
   [release.json](../release.json) を定義元とし、[MIGRATION](MIGRATION.ja.md) の互換方針で P4 を進める。
 - P1 / P2 と P3 static candidate の技術検証は完了した記録を維持する。
-  P3 の新しい配布 material、P4 の改名回帰、P5 の installer / 公開 gate は作業中で、完了扱いしない。
+  P3 の最終 material / pristine・modified GLib relink、P4 の local 改名回帰は追加検証を通過した。
+  P5 installer transaction の SIGKILL / rollback tests と remote 改名 / 公開 gate は未完了。
 - 実機・runner、署名鍵、公開 asset、認可がない gate は未完了とする。
 - 必要なユーザー判断・外部操作が blocker になった場合だけ、完了範囲と必要入力を明示して停止する。
 - 実 profile / 実サイトを自動 tests に使用せず、実 browser は dedicated temporary profile と
