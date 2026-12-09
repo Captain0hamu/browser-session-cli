@@ -1,0 +1,32 @@
+# Builds and Nix outputs
+/build*/
+/result
+/result-*
+/compile_commands.json
+/.cache/
+
+# Local browser state and sensitive output: never commit these.
+/runtime/
+/private/
+/profiles/
+/snapshots/
+/exports/
+/reports/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.har
+*.key
+*.pem
+credentials*.json
+cookies*.json
+sessions*.json
+DevToolsActivePort
+
+# Editors
+*.swp
+*~
