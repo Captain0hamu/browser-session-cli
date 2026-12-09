@@ -67,7 +67,11 @@ class CLI(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.profile = self.root / "profile"
         self.db = fixture(self.profile)
-        self.env = dict(os.environ, HOME=str(self.root), TMPDIR=str(self.root))
+        self.env = {key: value for key, value in os.environ.items()
+                    if not key.startswith(("BSESS_", "SESHPEEK_"))}
+        self.env.update(HOME=str(self.root), TMPDIR=str(self.root),
+                        XDG_CONFIG_HOME=str(self.root / "config"),
+                        XDG_DATA_HOME=str(self.root / "data"), XDG_CACHE_HOME=str(self.root / "cache"))
         self.env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(self.root / "missing-session-bus")
         self.env.pop("XDG_RUNTIME_DIR", None)
 
