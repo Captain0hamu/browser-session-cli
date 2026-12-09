@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import select
 from pathlib import Path
 import shutil
 import shlex
@@ -307,7 +308,7 @@ shutil.copyfile(pathlib.Path(os.environ['ASSETS']) / name, args[args.index('--ou
     def fault_wrappers(self):
         # Wrappers are test-only PATH tools. Production has no fault-injection
         # environment variables, command flags or download bypasses.
-        for command in ('ln', 'mv'):
+        for command in ('ln', 'mv', 'rm', 'rmdir'):
             real = shutil.which(command)
             stub = self.tools / command
             helper = self.tools / (command + '-fault.py')
@@ -318,6 +319,15 @@ relevant = ((COMMAND == 'mv' and destination in ('current', 'previous')) or
             (COMMAND == 'ln' and (destination == 'next' or destination in ('seshpeek', 'bsess'))))
 if os.environ.get('FAULT_SCOPE') == 'generation':
     relevant = COMMAND == 'mv' and destination.startswith('v')
+scope = os.environ.get('FAULT_SCOPE', '')
+if scope.startswith('uninstall-'):
+    relevant = {
+        'uninstall-publish': COMMAND == 'mv' and destination == '.retire',
+        'uninstall-cutover': COMMAND == 'mv' and destination.startswith('.seshpeek-retired.'),
+        'uninstall-alias': COMMAND == 'rm' and pathlib.Path(args[-1]).parent.name == 'bin',
+        'uninstall-file': COMMAND == 'rm' and '.seshpeek-retired.' in args[-1],
+        'uninstall-dir': COMMAND == 'rmdir' and '.seshpeek-retired.' in args[-1],
+    }.get(scope, False)
 active = os.environ.get('FAULT_NUMBER') and relevant
 if active:
     counter = pathlib.Path(os.environ['FAULT_COUNTER'])
@@ -326,12 +336,16 @@ if active:
     fire = number == int(os.environ['FAULT_NUMBER']) or (os.environ['FAULT_ACTION'] == 'persistent' and number >= int(os.environ['FAULT_NUMBER']))
 else: fire = False
 if fire and os.environ['FAULT_ACTION'] in ('fail', 'persistent'): sys.exit(73)
+if fire and os.environ['FAULT_ACTION'] == 'kill-before':
+    os.kill(os.getppid(), signal.SIGKILL)
+    sys.exit(73)
 result = subprocess.run([REAL] + args)
 if fire and result.returncode == 0:
     os.kill(os.getppid(), signal.SIGTERM if os.environ['FAULT_ACTION'] == 'term' else signal.SIGKILL)
 sys.exit(result.returncode)
 ''')
             stub.write_text('#!/bin/sh\n' + f'if [ -z "${{FAULT_NUMBER:-}}" ]; then exec {shlex.quote(real)} "$@"; fi\n'
+                            + (f'case "${{FAULT_SCOPE:-}}" in uninstall-alias|uninstall-file|uninstall-dir) ;; *) exec {shlex.quote(real)} "$@";; esac\n' if command in ('rm', 'rmdir') else '')
                             + f'exec {shlex.quote(sys.executable)} {shlex.quote(str(helper))} "$@"\n')
             stub.chmod(0o755)
 
@@ -491,6 +505,144 @@ sys.exit(result.returncode)
         self.run_install('--uninstall', ok=False)
         self.assertEqual(foreign.read_text(), 'do not delete')
         self.assertEqual(self.executable(), 'seshpeek 0.3.1')
+
+    def test_uninstall_failure_term_and_kill_are_resumable(self):
+        self.fault_wrappers()
+        counter = self.base / 'fault-counter'
+        for phase in ('publish', 'cutover', 'alias', 'file', 'dir'):
+            for action in ('fail', 'term', 'kill'):
+                with self.subTest(phase=phase, action=action):
+                    self.prefix = self.base / ('uninstall-' + phase + '-' + action)
+                    self.assets_for('0.3.0')
+                    self.run_install()
+                    lock = self.prefix / 'share/.seshpeek-installer.lock'
+                    inode = lock.stat().st_ino
+                    counter.unlink(missing_ok=True)
+                    self.env.update(FAULT_NUMBER='1', FAULT_COUNTER=str(counter), FAULT_ACTION=action, FAULT_SCOPE='uninstall-' + phase)
+                    self.run_install('--uninstall', ok=False)
+                    del self.env['FAULT_NUMBER']
+                    self.run_install('--uninstall')
+                    self.assertFalse((self.prefix / 'share/seshpeek').exists())
+                    self.assertFalse((self.prefix / 'bin/seshpeek').is_symlink())
+                    self.assertEqual(lock.stat().st_ino, inode)
+                    self.run_install()
+                    self.assertEqual(self.executable(), 'seshpeek 0.3.0')
+                    self.assertEqual(lock.stat().st_ino, inode)
+                    self.run_install('--uninstall')
+                    del self.env['FAULT_SCOPE']
+
+    def test_uninstall_cutover_serializes_new_installer_on_same_inode(self):
+        self.run_install()
+        lock = self.prefix / 'share/.seshpeek-installer.lock'
+        inode = lock.stat().st_ino
+        ready = self.base / 'ready.fifo'
+        release = self.base / 'release.fifo'
+        os.mkfifo(ready)
+        os.mkfifo(release)
+        ready_fd = os.open(ready, os.O_RDONLY | os.O_NONBLOCK)
+        release_fd = os.open(release, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, ready_fd)
+        self.addCleanup(os.close, release_fd)
+        real_mv = shutil.which('mv')
+        wrapper = self.tools / 'mv'
+        wrapper.write_text(f'#!{sys.executable}\nREAL={real_mv!r}\n' + '''import os, pathlib, subprocess, sys
+args = sys.argv[1:]
+result = subprocess.run([REAL] + args)
+if result.returncode == 0 and pathlib.Path(args[-1]).name.startswith('.seshpeek-retired.'):
+    ready = os.open(os.environ['CUTOVER_READY'], os.O_WRONLY)
+    os.write(ready, b'1')
+    os.close(ready)
+    release = os.open(os.environ['CUTOVER_RELEASE'], os.O_RDONLY)
+    os.read(release, 1)
+    os.close(release)
+sys.exit(result.returncode)
+''')
+        wrapper.chmod(0o755)
+        self.env.update(CUTOVER_READY=str(ready), CUTOVER_RELEASE=str(release))
+        process = subprocess.Popen(['/bin/sh', str(self.script), '--prefix', str(self.prefix), '--uninstall'],
+                                   env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            readable, _, _ = select.select([ready_fd], [], [], 30)
+            self.assertTrue(readable, 'uninstall did not reach the synchronized cutover')
+            self.assertEqual(os.read(ready_fd, 1), b'1')
+            self.assertFalse((self.prefix / 'share/seshpeek').exists())
+            self.assertEqual(lock.stat().st_ino, inode)
+            # The canonical root is absent, but a second invocation must not
+            # recreate it or acquire a different lock during the old EXIT path.
+            blocked = self.run_install(ok=False)
+            self.assertIn('Installation locked', blocked.stderr)
+            self.assertFalse((self.prefix / 'share/seshpeek').exists())
+            os.write(release_fd, b'1')
+            stdout, stderr = process.communicate(timeout=30)
+            self.assertEqual(process.returncode, 0, stderr + stdout)
+        finally:
+            if process.poll() is None:
+                os.write(release_fd, b'1')
+                process.kill()
+                process.communicate(timeout=30)
+        self.run_install()
+        self.assertEqual(lock.stat().st_ino, inode)
+        self.assertEqual(self.executable(), 'seshpeek 0.3.0')
+        self.assertFalse((self.prefix / 'share/seshpeek/.transaction').exists())
+
+    def test_uninstall_receipt_detects_modified_or_foreign_remaining_files(self):
+        self.run_install()
+        self.fault_wrappers()
+        self.env.update(FAULT_NUMBER='1', FAULT_COUNTER=str(self.base / 'fault-counter'),
+                        FAULT_ACTION='kill', FAULT_SCOPE='uninstall-cutover')
+        self.run_install('--uninstall', ok=False)
+        del self.env['FAULT_NUMBER']
+        retired = next((self.prefix / 'share').glob('.seshpeek-retired.*'))
+        license_file = retired / 'v0.3.0/LICENSE'
+        original = license_file.read_bytes()
+        license_file.write_text('modified after retirement')
+        self.assertIn('Modified retired file', self.run_install('--uninstall', ok=False).stderr)
+        self.assertEqual(license_file.read_text(), 'modified after retirement')
+        license_file.write_bytes(original)
+        foreign = retired / 'foreign-file'
+        foreign.write_text('must not be removed')
+        self.run_install('--uninstall', ok=False)
+        self.assertEqual(foreign.read_text(), 'must not be removed')
+        foreign.unlink()
+        self.run_install('--uninstall')
+        self.run_install()
+
+    def test_stable_lock_rejects_symlinks_and_hardlinks(self):
+        share = self.prefix / 'share'
+        share.mkdir(parents=True)
+        target = self.base / 'foreign-lock'
+        target.write_text('')
+        target.chmod(0o600)
+        lock = share / '.seshpeek-installer.lock'
+        lock.symlink_to(target)
+        self.run_install(ok=False)
+        lock.unlink()
+        os.link(target, lock)
+        self.run_install(ok=False)
+        self.assertFalse((share / 'seshpeek').exists())
+
+    def test_prepublication_kill_preserves_draft_without_blocking_uninstall(self):
+        self.run_install()
+        self.fault_wrappers()
+        self.env.update(FAULT_NUMBER='1', FAULT_COUNTER=str(self.base / 'fault-counter'),
+                        FAULT_ACTION='kill-before', FAULT_SCOPE='uninstall-publish')
+        self.run_install('--uninstall', ok=False)
+        del self.env['FAULT_NUMBER']
+        draft = next((self.prefix / 'share').glob('.seshpeek-uninstall-draft.*'))
+        original = {p.name: p.read_bytes() for p in draft.iterdir()}
+        self.assertEqual(self.executable(), 'seshpeek 0.3.0')
+        self.run_install('--uninstall')
+        self.assertFalse((self.prefix / 'share/seshpeek').exists())
+        self.assertEqual({p.name: p.read_bytes() for p in draft.iterdir()}, original)
+        self.run_install()
+
+    def test_empty_uninstall_reservation_is_preserved_without_blocking(self):
+        self.run_install()
+        reservation = self.prefix / 'share/.seshpeek-retired.ABCDEFGH'
+        reservation.mkdir(mode=0o700)
+        self.run_install('--uninstall')
+        self.assertEqual(list(reservation.iterdir()), [])
+        self.run_install()
 
 
 if __name__ == '__main__':

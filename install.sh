@@ -13,6 +13,7 @@ usage() {
     echo "                     [--update | --rollback | --uninstall] [--artifact-dir PATH]"
     echo "Supported target: linux-x86_64. No sudo, shell or browser configuration changes."
     echo "Prerequisite: Linux kernel >= 5.3 (pidfd APIs); version checks do not prove sandbox/runtime compatibility."
+    echo "A stable prefix lock and small uninstall receipts are retained under PREFIX/share."
 }
 prefix=${HOME:?HOME must be set}/.local
 version=$DEFAULT_VERSION
@@ -111,6 +112,7 @@ safe_path "$prefix/bin"
 asset=$NAME-$version-linux-x86_64
 url=https://github.com/$REPOSITORY/releases/download/v$version
 stage=
+retirement_draft=
 locked=no
 cleanup_stage() {
     if [ -n "$stage" ] && [ -d "$stage" ] && [ ! -L "$stage" ]; then
@@ -129,6 +131,10 @@ cleanup() {
         ( trap - 0 HUP INT TERM; set -e; recover_transaction ) || echo "$NAME installer: recovery pending; retry after fixing the I/O error" >&2
     fi
     cleanup_stage
+    if [ -n "$retirement_draft" ] && [ -d "$retirement_draft" ] && [ ! -L "$retirement_draft" ]; then
+        rm -f "$retirement_draft/RECORD" "$retirement_draft/SHA256"
+        rmdir "$retirement_draft" 2>/dev/null || :
+    fi
     if [ "$locked" = yes ]; then exec 9>&-; fi
 }
 trap cleanup 0
@@ -300,11 +306,185 @@ clean_abandoned_scratch() {
     if [ -L "$scratch/next" ]; then rm "$scratch/next" || return 1; fi
     rmdir "$scratch"
 }
+retirement_path() {
+    # Only the already-supported, two-level owned layout can be retired.
+    relative=$1
+    case $relative in
+        current|previous) retirement_type=link;;
+        .lock) retirement_type=file;;
+        */*)
+            parent=${relative%/*}; leaf=${relative##*/}
+            case $parent in
+                v*) valid_generation_name "$parent" && [ "$parent" != - ] || die 'Invalid retired generation path'
+                    case $leaf in "$NAME"|LICENSE|THIRD_PARTY_NOTICES|VERSION|MANIFEST) ;; *) die 'Foreign retired generation file';; esac;;
+                .history.????????)
+                    case ${parent#.history.} in *[!A-Za-z0-9]*) die 'Invalid retired history path';; esac
+                    case $leaf in RECORD|SHA256) ;; *) die 'Foreign retired history file';; esac;;
+                *) die 'Unsafe retirement path';;
+            esac
+            retirement_type=file;;
+        v*) valid_generation_name "$relative" && [ "$relative" != - ] || die 'Invalid retired generation'; retirement_type=dir;;
+        .history.????????)
+            case ${relative#.history.} in *[!A-Za-z0-9]*) die 'Invalid retired history';; esac
+            retirement_type=dir;;
+        *) die 'Unsafe retirement path';;
+    esac
+}
+validate_retirement() {
+    [ -d "$root" ] && [ ! -L "$root" ] && [ "$(stat -c %u "$root")" = "$uid" ] && [ "$(stat -c %a "$root")" = 700 ] || die 'Unsafe retired installation'
+    receipt=$root/.retire
+    [ -d "$receipt" ] && [ ! -L "$receipt" ] && [ "$(stat -c %u "$receipt")" = "$uid" ] && [ "$(stat -c %a "$receipt")" = 700 ] || die 'Unsafe uninstall receipt'
+    receipt_count=0
+    for item in "$receipt"/* "$receipt"/.[!.]* "$receipt"/..?*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        case ${item##*/} in RECORD|SHA256) ;; *) die 'Foreign uninstall receipt entry';; esac
+        receipt_count=$((receipt_count + 1))
+    done
+    [ "$receipt_count" = 2 ] || die 'Incomplete uninstall receipt'
+    private_file "$receipt/RECORD" 262144
+    private_file "$receipt/SHA256" 65
+    [ "$(digest "$receipt/RECORD")" = "$(cat "$receipt/SHA256")" ] || die 'Uninstall receipt checksum mismatch'
+    actual_count=0
+    for item in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        [ "${item##*/}" != .retire ] || continue
+        retirement_path "${item##*/}"
+        actual_count=$((actual_count + 1))
+        if [ "$retirement_type" = dir ]; then
+            [ -d "$item" ] && [ ! -L "$item" ] && [ "$(stat -c %u "$item")" = "$uid" ] && [ "$(stat -c %a "$item")" = 700 ] || die 'Unsafe retired directory'
+            for child in "$item"/* "$item"/.[!.]* "$item"/..?*; do
+                [ -e "$child" ] || [ -L "$child" ] || continue
+                retirement_path "${item##*/}/${child##*/}"
+                actual_count=$((actual_count + 1))
+            done
+        fi
+    done
+    exec 8< "$receipt/RECORD"
+    IFS= read -r header <&8 && [ "$header" = "$NAME-uninstall-1" ] || die 'Invalid uninstall receipt format'
+    seen=:
+    remaining_count=0
+    record_count=0
+    ended=no
+    while IFS=' ' read -r type proof relative extra <&8; do
+        if [ "$type" = end ]; then
+            [ -z "$proof$relative$extra" ] || die 'Invalid uninstall receipt terminator'
+            ended=yes; break
+        fi
+        record_count=$((record_count + 1))
+        [ "$record_count" -le 4096 ] && [ -z "$extra" ] && [ -n "$relative" ] || die 'Invalid or oversized uninstall receipt'
+        retirement_path "$relative"
+        [ "$type" = "$retirement_type" ] || die 'Uninstall receipt type mismatch'
+        case $seen in *":$relative:"*) die 'Duplicate uninstall receipt path';; esac
+        seen=$seen$relative:
+        case $type in
+            file) case $proof in ''|*[!0-9a-f]*) die 'Invalid uninstall receipt digest';; esac
+                [ "${#proof}" = 64 ] || die 'Invalid uninstall receipt digest length';;
+            link) valid_generation_name "$proof" && [ "$proof" != - ] || die 'Invalid uninstall receipt link';;
+            dir) [ "$proof" = - ] || die 'Invalid uninstall directory record';;
+        esac
+        path=$root/$relative
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            remaining_count=$((remaining_count + 1))
+            case $type in
+                file)
+                    [ -f "$path" ] && [ ! -L "$path" ] && [ "$(stat -c %u "$path")" = "$uid" ] && [ "$(stat -c %h "$path")" = 1 ] || die 'Unsafe retired file'
+                    [ "$(digest "$path")" = "$proof" ] || die 'Modified retired file; refusing cleanup';;
+                link) [ -L "$path" ] && [ "$(readlink "$path")" = "$proof" ] || die 'Modified retired link';;
+                dir) [ -d "$path" ] && [ ! -L "$path" ] && [ "$(stat -c %u "$path")" = "$uid" ] && [ "$(stat -c %a "$path")" = 700 ] || die 'Unsafe retired directory';;
+            esac
+        fi
+    done
+    [ "$ended" = yes ] || die 'Truncated uninstall receipt'
+    if IFS= read -r extra <&8; then die 'Extra uninstall receipt data'; fi
+    exec 8<&-
+    [ "$actual_count" = "$remaining_count" ] || die 'Unlisted retired files; refusing cleanup'
+}
+prepare_retirement() {
+    # Drafts live outside the canonical root. A pre-publication SIGKILL may leave
+    # an unverified private draft, but never blocks or authorizes root cleanup.
+    retirement_draft=$(mktemp -d "$prefix/share/.$NAME-uninstall-draft.XXXXXXXX")
+    {
+        printf '%s\n' "$NAME-uninstall-1"
+        for which in current previous; do
+            if [ -L "$root/$which" ]; then printf 'link %s %s\n' "$(readlink "$root/$which")" "$which"; fi
+        done
+        if [ -f "$root/.lock" ]; then printf 'file %s .lock\n' "$(digest "$root/.lock")"; fi
+        for directory in "$root"/v* "$root"/.history.????????; do
+            [ -d "$directory" ] || continue
+            for file in "$directory"/*; do
+                checksum=$(digest "$file") || return 1
+                printf 'file %s %s/%s\n' "$checksum" "${directory##*/}" "${file##*/}"
+            done
+            printf 'dir - %s\n' "${directory##*/}"
+        done
+        printf 'end\n'
+    } > "$retirement_draft/RECORD"
+    private_file "$retirement_draft/RECORD" 262144
+    lines=0
+    while IFS= read -r line; do
+        lines=$((lines + 1))
+        [ "$lines" -le 4098 ] || die 'Too many owned entries for a bounded uninstall receipt'
+    done < "$retirement_draft/RECORD"
+    digest "$retirement_draft/RECORD" > "$retirement_draft/SHA256"
+    mv -T "$retirement_draft" "$root/.retire"
+    retirement_draft=
+}
+cut_over_retirement() {
+    # .retire was atomically published before any aliases or owned files change.
+    cleanup_stage
+    stage=
+    for stale in "$root"/.stage.????????; do
+        [ -e "$stale" ] || [ -L "$stale" ] || continue
+        [ -d "$stale" ] && [ ! -L "$stale" ] && [ "$(stat -c %u "$stale")" = "$uid" ] && [ "$(stat -c %a "$stale")" = 700 ] || die 'Unsafe uninstall scratch directory'
+        clean_abandoned_scratch "$stale" || die 'Unverified uninstall scratch directory; preserved'
+    done
+    [ "$(stat -c %d "$root")" = "$(stat -c %d "$prefix/share")" ] || die 'Atomic uninstall requires the installation and share directory on the same filesystem'
+    validate_retirement
+    retired=$(mktemp -d "$prefix/share/.$NAME-retired.XXXXXXXX")
+    mv -T "$root" "$retired"
+    root=$retired
+}
+empty_retirement_reservation() {
+    [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = "$uid" ] && [ "$(stat -c %a "$1")" = 700 ] || die 'Unsafe uninstall reservation'
+    for item in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        return 1
+    done
+    # A SIGKILL between mktemp and rename can leave an empty reservation. Keep
+    # it rather than attributing an unrecorded directory to the installer.
+    return 0
+}
+finish_retirement() {
+    # Verify all remaining nodes before deleting any. Missing nodes are allowed
+    # only when the bounded original receipt records their exact owned path.
+    validate_retirement
+    if [ ! -e "$canonical_root" ] && [ ! -L "$canonical_root" ]; then
+        for alias in "$NAME" "$LEGACY"; do
+            path=$prefix/bin/$alias
+            if [ -e "$path" ] || [ -L "$path" ]; then
+                [ -L "$path" ] && [ "$(readlink "$path")" = "../share/$NAME/current/$NAME" ] || die 'Foreign executable during uninstall recovery'
+            fi
+        done
+        for alias in "$NAME" "$LEGACY"; do if [ -L "$prefix/bin/$alias" ]; then rm "$prefix/bin/$alias" || return 1; fi; done
+    fi
+    while IFS=' ' read -r type proof relative extra; do
+        case $type in file|link) rm -f "$root/$relative" || return 1;; esac
+    done < "$root/.retire/RECORD"
+    while IFS=' ' read -r type proof relative extra; do
+        if [ "$type" = dir ] && [ -d "$root/$relative" ]; then rmdir "$root/$relative" || return 1; fi
+    done < "$root/.retire/RECORD"
+    # Retain the complete small receipt: deleting it in pieces would itself need
+    # another recovery journal. It contains only public artifact hashes/paths.
+}
 existing=no
 if [ -e "$root" ]; then
     [ "$(stat -c %u "$root")" = "$uid" ] && [ "$(stat -c %a "$root")" = 700 ] || die 'Install state must be private and user-owned'
 fi
 if [ "$dry" = yes ]; then
+    if [ -e "$root/.retire" ] || [ -L "$root/.retire" ]; then
+        validate_retirement
+        echo 'Dry run: interrupted uninstall requires recovery; no state was changed.'
+    fi
     if [ -e "$root/.transaction" ] || [ -L "$root/.transaction" ]; then
         validate_journal "$root/.transaction"; check_recovery_paths
         echo 'Dry run: interrupted transaction requires recovery; no state was changed.'
@@ -314,14 +494,34 @@ if [ "$dry" = yes ]; then
     echo 'Unsigned SHA256SUMS verifies integrity, not signer authenticity.'
     exit 0
 fi
-if [ ! -e "$root" ]; then [ "$mode" = install ] || die 'No owned installation found'; fi
 mkdir -p "$prefix/bin" "$prefix/share"
-if [ ! -e "$root" ]; then mkdir "$root"; fi
-if [ -e "$root/.lock" ] || [ -L "$root/.lock" ]; then private_file "$root/.lock" 0; fi
-# Kernel-owned lock lifetime survives no process: SIGKILL needs no stale-PID guess.
-exec 9>> "$root/.lock"
+canonical_root=$root
+stable_lock=$prefix/share/.$NAME-installer.lock
+if [ -e "$stable_lock" ] || [ -L "$stable_lock" ]; then private_file "$stable_lock" 0; fi
+# This inode is deliberately never unlinked, including during uninstall. Every
+# canonical-root creation, cutover, recovery and EXIT cleanup uses the same lock.
+exec 9>> "$stable_lock"
 flock -n 9 || die 'Installation locked by another process'
 locked=yes
+for retired in "$prefix/share/.$NAME-retired."????????; do
+    [ -e "$retired" ] || [ -L "$retired" ] || continue
+    if empty_retirement_reservation "$retired"; then continue; fi
+    root=$retired
+    finish_retirement
+done
+root=$canonical_root
+safe_path "$root"
+if [ -e "$root/.retire" ] || [ -L "$root/.retire" ]; then
+    cut_over_retirement
+    finish_retirement
+    root=$canonical_root
+fi
+if [ ! -e "$root" ]; then
+    if [ "$mode" = uninstall ]; then echo "No owned $NAME installation remains; uninstall receipts retained."; exit 0; fi
+    [ "$mode" = install ] || die 'No owned installation found'
+    mkdir "$root"
+fi
+[ "$(stat -c %u "$root")" = "$uid" ] && [ "$(stat -c %a "$root")" = 700 ] || die 'Install state must be private and user-owned'
 stage=$(mktemp -d "$root/.stage.XXXXXXXX")
 if [ -e "$root/.transaction" ] || [ -L "$root/.transaction" ]; then
     recover_transaction
@@ -340,7 +540,8 @@ fi
 for entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
     [ -e "$entry" ] || [ -L "$entry" ] || continue
     case ${entry##*/} in
-        current|previous|.lock|"${stage##*/}") ;;
+        current|previous|"${stage##*/}") ;;
+        .lock) private_file "$entry" 0;;
         v*) valid_generation_name "${entry##*/}" || die 'Foreign generation name'; verify_generation "${entry##*/}";;
         .history.????????) validate_journal "$entry";;
         .stage.????????)
@@ -365,18 +566,11 @@ fi
 case $mode in
     uninstall)
         verify_aliases
-        for alias in "$NAME" "$LEGACY"; do rm "$prefix/bin/$alias"; done
-        rm "$root/current"
-        if [ -n "$previous" ]; then rm "$root/previous"; fi
-        for entry in "$root"/.history.????????; do
-            [ -d "$entry" ] || continue
-            rm "$entry/RECORD" "$entry/SHA256"; rmdir "$entry"
-        done
-        for entry in "$root"/v*; do [ ! -d "$entry" ] || remove_generation "${entry##*/}"; done
-        cleanup_stage; stage=
-        rm "$root/.lock"
-        rmdir "$root"
+        prepare_retirement
+        cut_over_retirement
+        finish_retirement
         echo "Uninstalled owned $NAME files; runtime and browser data untouched."
+        echo "Stable bootstrap lock and bounded uninstall receipts retained under $prefix/share."
         exit 0;;
     rollback)
         [ -n "$previous" ] || die 'No previous owned version available'
