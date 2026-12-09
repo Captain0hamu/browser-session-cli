@@ -5,6 +5,62 @@
 実サイト手動確認の節に限り、ユーザーの明示許可を得て既存 Firefox profile を読み取った。
 実 Cookie/profile、account identity、応答 HTML は repo・検証ログへ保存していない。
 
+## 最終 static runtime・P5 local lifecycle 追加検証（2026-12-09）
+
+以下は main / installer / static 検証担当から確認した最新の測定を集約したもの。
+過去節の counts / names / 未完了状態は当時の記録として保持する。
+**最終 Release / ASan・UBSan の全13 suites はこの追記時点で実行中。成功したとはまだ記録しない。**
+Remote 改名・push・release 公開も未実施。
+
+### 同一 final hash の host / Debian runtime
+
+Private evidence: `/tmp/opencode/sf-j0djr0rk/REPORT.md` と同 directory の logs / JSON records。
+Binary は18,292,784 bytes、SHA-256:
+`a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63`。
+
+- Host: binary-driven105 methods + build-metadata1 method成功、skip0。
+- Debian: binary-driven105 methods成功、skip0。`/nix/store` / `/src` / application source / data なし。
+  最初に full branding suite を実行した際、build-metadata の1 method は source/CMake helper 不在で error。
+  Binary-facing の4 methods は成功し、明示的な binary-only 再実行でも4/4成功した。
+  この source を必要とする method の error を runtime failure や無条件の全 suite 成功へ読み替えない。
+- Host / Debian の両方で Firefox live / persisted offline、実 Google Chrome live、
+  Chrome schema24/v11 + isolated real Secret Service、synthetic session reuse/revoke、cleanup が成功。
+- 最終 supporting materials の4,187 regular files の checksum を検証。
+  Debian の Nix store / source checkout なし環境で pristine / modified GLib relink 各14 methods成功。
+- ELF は interpreter / dynamic NEEDED / RPATH / RUNPATH なし、GNU_STACK は非実行。
+  両 runtime gate 前後の binary hash、検査中の test/release metadata hashes は不変。
+- Private TMPDIR は host26文字 / Debian18文字。Browser container は non-root runner、
+  container 限定 `seccomp=unconfined` / shm-size1g。Host 設定は変更していない。
+  実 profile / 外部認証サイト / installer suites はこの static 検証では実行していない。
+
+### Installer / release 個別試験
+
+- Installer37 tests成功、116.2秒。Release24 tests成功、8.2秒。
+- Install / update / rollback の SIGTERM / SIGKILL journal recovery を含む fault tests を検証。
+  Lock は `flock` を使い、verified older generations と small history journals は uninstall まで保持する。
+  Unverified abandoned files は診断付きで保持し、無条件の cleanup はしない。
+- Branding は5 methods成功、0.389秒。Metadata の型 / name / version / env prefix /
+  runtime / repository / verified target を検証し、不正値は header 書込前に拒否する。
+- Bootstrap は Linux/GNU core tools / `flock` 等を使う。
+  Kernel >=5.3は pidfd API 前提条件の floor であり、Linux5.3 runtime 成功を示す記録ではない。
+  実測 kernel は6.18系で、新 kernel でも sandbox が API を拒否する可能性を残す。
+
+### 実 native binary の private-prefix lifecycle
+
+`tests/smoke_install.py` を実 assets directory `/tmp/opencode/sesh-final.goFaht/release-assets/` に対して2回実行し、
+両方で install / aliases / help / update / rollback / owned uninstall / foreign files 保持が成功。
+Assets の `install.sh` と repo root の生成済み script が byte一致することを確認した。
+Install 後と rollback 後はそれぞれ14 native CLI synthetic testsを実行し、stderr の test count から14を検証した。
+
+Upgrade 用は別途 build した **TEST-ONLY0.3.1**:
+`/nix/store/80psck13dqg7199g3zi29h5v7vif27v8-seshpeek-portable-static-x86_64-unknown-linux-musl-0.3.1/bin/seshpeek`。
+次の正式 release、公開 asset、実ユーザーの update 成功を意味しない。
+Synthetic upgrade notices と private temporary prefix を使い、通常の user install は変更していない。
+
+CLI fixtures は inherited `BSESS_*` / `SESHPEEK_*` を除去し、HOME / XDG paths を owned temporary scope に限定する。
+親環境に XDG profile registry の設定があっても実 registry を読まず、private `TMPDIR` の扱いは維持した。
+最新の運用手順・保持方針は [INSTALL](INSTALL.ja.md) を参照する。
+
 ## P3 material・P4 local 移行の追加検証（2026-12-09）
 
 正式名 `seshpeek`、version0.3.0、legacy `bsess` の local unit を検証した。

@@ -3,7 +3,7 @@
 状態: **0.3.0の static artifact / 配布 material の技術 gate は通過。公開 gate は未完了。**
 本体 [MIT](../LICENSE) は明示承認済み。対応 source / patches / notices / objects / linker を export し、
 pristine と modified GLib relink を検証した。包括的な法的適合性の保証ではない。
-Installer transaction と remote 改名・公開 gate は残っており、公開 release asset はまだない。
+Installer transaction の個別試験・native lifecycle は通過。最終全 suite と remote 改名・公開 gate は残っており、公開 release asset はまだない。
 
 ## Build
 
@@ -48,6 +48,11 @@ Relink は同梱の static GNU ld2.46を使い、Nix / compiler を必要とし�
 別 linker の互換性は保証せず、Debian の古い ld による offline test failure の内部原因は未特定。
 Supporting linker の source / patches / recipes と GPL 条件は MIT 本体から分離して保持する。
 最終 artifact の source bytes、material と relink の記録は [VALIDATION](VALIDATION.ja.md) を参照する。
+
+同じ final hash で host の105 binary methods + metadata1、source / store なし Debian の105 binary methods、
+両環境の専用 Firefox / 実 Chrome / Chrome offline-keyring smokes が成功した。
+Debian でも pristine / modified GLib relink 各14 methods、material の4,187 regular-file checksums を検証した。
+Build-metadata method は source を必要とするため Debian の runtime-only suite と区別する。
 
 ## 改名前に測定した candidate（歴史的記録）
 
@@ -111,5 +116,5 @@ Library modification / debugging / relink の権利と対応 material を維持�
 依存の license は本体 license を自動的に選択するものではない。
 
 本体 MIT の承認待ち、P3 material の技術 gate、P4 local 改名回帰は完了。
-P5 の transaction / asset / installer / publication gate は別に完了させる。
+P5 local transaction / native lifecycle は通過。最終全 suite / remote publication gate は別に完了させる。
 詳細は [third-party policy](THIRD_PARTY.ja.md) と [移行ガイド](MIGRATION.ja.md) を参照する。

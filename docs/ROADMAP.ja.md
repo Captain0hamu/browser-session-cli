@@ -156,7 +156,10 @@ Installer の release URLs を固定する前に行う。
 
 **状態: 実装中・公開 gate 未完了。** 現在の開発用 build / install 手順と公開 installer / release gate は別。
 公開 release asset はまだなく、作業中の installer を公開・検証済みと扱わない。
-現在は installer transaction の4件の SIGKILL / rollback tests を修正・検証中。
+Installer37 / release24の個別試験と、native install / test-only update / rollback / uninstall は通過。
+Install / update / rollback の SIGTERM / SIGKILL journal recovery を検証した。
+Verified older generations / small history は uninstall まで保持し、未検証の abandoned material は診断付きで残す。
+最終 Release / ASan 全 suite は実行中。手順・要件は [INSTALL](INSTALL.ja.md)。
 
 **依存:** P3 の検証済み artifacts と P4 の正式名。Installer は binary の非互換を修復するものではない。
 

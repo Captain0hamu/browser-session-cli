@@ -58,5 +58,6 @@ Caller identity は正式名 `seshpeek` を使い、通常の新しいアプリ�
 過去の P1 / P2 / P3 検証にある `bsess`、version、commands、hash は当時の事実として維持する。
 旧 artifact の成功・hash を新 `seshpeek` artifact の証拠に転記しない。
 0.3.0の配布 material / relink の技術検証は完了した。
-Remote rename / redirects / release URLs の更新、installer transaction / release 公開は別 gate。
+Installer transaction の個別試験・native lifecycle は通過した。手順は [INSTALL](INSTALL.ja.md)。
+Remote rename / redirects / release URLs の更新、最終全 suite / release 公開は別 gate。
 定義内の予定 repository 名だけで URL が実在する・asset を取得できるとは判断しない。

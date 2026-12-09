@@ -4,7 +4,7 @@
 `fetch` は情報抽出であり、HTTP 認証リクエストを送るコマンドではない。
 実機検証結果と未対応事項は `VALIDATION.ja.md` に別記する。
 P1 の用途別コマンド・color / help は実装・回帰 gate 通過済み。
-0.3.0の P4 local 移行回帰は完了。Remote 改名 / release 公開と installer transaction の gate は別。
+0.3.0の P4 local 移行回帰、installer の個別 transaction 試験は完了。最終全 suite / release 公開は別 gate。
 [移行方針](MIGRATION.ja.md)、[UX 仕様](UX.ja.md) と実測記録を区別する。
 
 ## Build / install
@@ -21,6 +21,7 @@ export PATH="$PWD/build:$PATH"
 Nix package は `nix build`、実行は `nix run . -- --help`。
 `cmake --install build --prefix "$HOME/.local"` はユーザーが明示的に install する場合の操作。
 既存 `firefox-local` のファイルは変更しない。
+検証済み local assets からの installer / lifecycle は [導入ガイド](INSTALL.ja.md) を参照する。
 
 ## 用途別の最短操作
 

@@ -19,6 +19,11 @@ Linux の container 実行は別 distribution の native libraries を検証す�
 別 CPU の成功ではない。Emulation や cross compile を実機 browser 成功へ読み替えない。
 macOS 等は CMake で unsupported と明示し、未検証の fallback adapter は作らない。
 
+Installer の kernel >=5.3判定は pidfd API の前提条件であり、minimum kernel の runtime 実測ではない。
+今回観測した kernel は6.18系。Seccomp / sandbox による拒否は kernel version だけでは判定できない。
+Bootstrap は Linux/GNU core tools / `flock` 等を必要とし、native CLI の runtime 要件とは分ける。
+導入・保持・中断復旧の手順は [INSTALL](INSTALL.ja.md)。
+
 ## P2a の OS 境界
 
 | File | 役割 |
@@ -68,10 +73,10 @@ key service は外部 runtime requirements。Chromium を Google Chrome の代�
 executable 単体を別端末にコピーして動く配布 artifact ではない。
 Native Debian build の成功も、依存 library がない端末へ同じ ELF を配布できる保証ではない。
 P3 candidate は rule DB を内蔵し、musl/static libraries による単一 executable を build した。
-Nix store / source 不在 Debian での移設・実 browser / keyring も検証した。
+最終0.3.0の同じ binary hash でも host / Nix store・source 不在 Debian の移設・実 browser / keyring を検証した。
 ただし dependency 由来の store 文字列は残る。0.3.0の source / notices / LGPL relink 材料の技術 gate は通過した。
 通常の Nix package と static artifact、公開 release は別物。
-本体 [MIT](../LICENSE) は承認済み。P5 installer transaction と公開 gate の完了を先取りしない。
+本体 [MIT](../LICENSE) は承認済み。P5 installer 個別試験 / native lifecycle は通過したが、最終全 suite / 公開 gate は未完了。
 
 ## 未対応・未検証
 

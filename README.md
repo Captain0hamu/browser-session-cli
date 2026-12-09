@@ -10,6 +10,9 @@ HTTP の認証付き操作は行いません。Browser 制御は専用 instance 
 旧名互換、環境変数、runtime の維持方針は [移行ガイド](docs/MIGRATION.ja.md) を参照してください。
 Remote repository はまだ `Captain0hamu/browser-session-cli` で、`Captain0hamu/seshpeek` は移行先です。
 
+Local assets からの install / update / rollback / uninstall は [導入ガイド](docs/INSTALL.ja.md)。
+Linux x86_64のみで、kernel >=5.3は API 前提条件（5.3実機の検証済みという意味ではありません）。
+
 ## Build / test
 
 ```bash
@@ -149,6 +152,7 @@ GitHub での読み取り・別 Firefox への限定復元の結果と手順は
 | [移植性・配布試験](docs/PORTABILITY.ja.md) | Linux/NixOS/macOS の制限、端末別対応状況、安全な診断共有 |
 | [配布 candidate](docs/DISTRIBUTION.ja.md) | P3 static build、runtime requirements、依存 material の配布 gate |
 | [移行ガイド](docs/MIGRATION.ja.md) | seshpeek / bsess、環境変数と shared runtime、KWallet 認可 |
+| [導入ガイド](docs/INSTALL.ja.md) | Local assets、bootstrap 要件、transaction / rollback / owned uninstall |
 | [Security reporting](SECURITY.md) | 秘密情報を含めない脆弱性報告 |
 | [Third-party policy](docs/THIRD_PARTY.ja.md) | 本体 MIT と依存 license / source / relink 条件の区別 |
 | [Benchmark](docs/BENCHMARK.ja.md) | Synthetic fixture による再現手順と制約 |
@@ -173,7 +177,8 @@ P1 の CLI / help / terminal UX は実装し、今回の Release / ASan・UBSan�
 追加依頼により P2a と Linux x86_64 の NixOS / native Debian gate を通過しました。
 P3 は本体 MIT を採用し、最終 static artifact に対応する source / notices / pristine・modified GLib relink を検証しました。
 P4 は正式名 `seshpeek` / legacy `bsess` の local 移行検証を完了しました。Remote 改名・公開は未実施です。
-P5 は installer transaction の SIGKILL / rollback tests を修正・検証中で、公開 gate は未完了です。
+P5 は installer37 / release24の個別試験、native install → test-only update → rollback → uninstall を検証しました。
+最終 Release / ASan 全 suite は実行中で、remote 改名・公開 gate は未完了です。
 現行版の build / tests と公開 gate の成功は、完了した実測だけを記録します。
 資料の入口は [docs/README.ja.md](docs/README.ja.md)、
 Active goal 本文は [docs/GOAL_REMAINING.ja.md](docs/GOAL_REMAINING.ja.md)。
