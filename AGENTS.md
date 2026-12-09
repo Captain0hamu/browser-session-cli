@@ -1,7 +1,7 @@
 # Project instructions
 
-- This initial repository contains design documents only. There is no executable,
-  build, dependency lock, browser launcher, or completion implementation yet.
+- This repository implements the native C17 `bsess` CLI. Read the current
+  validation record before claiming build, browser, or protocol compatibility.
 - Do not start implementation unless the user explicitly requests it. Submitting
   the implementation goal in `docs/GOAL_PROMPT.ja.md` is such a request.
 - Read `docs/DESIGN.ja.md`, `docs/FEATURES.ja.md`, and the user's adopted-feature

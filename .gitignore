@@ -30,3 +30,5 @@ DevToolsActivePort
 # Editors
 *.swp
 *~
+__pycache__/
+*.py[cod]

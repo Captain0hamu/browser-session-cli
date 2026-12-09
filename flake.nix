@@ -4,35 +4,56 @@
   outputs = { self, nixpkgs }:
     let
       system = "x86_64-linux";
-      pkgs = import nixpkgs { inherit system; config.allowUnfreePredicate = p: builtins.elem (pkgs.lib.getName p) [ "google-chrome" ]; };
+      pkgs = import nixpkgs {
+        inherit system;
+        config.allowUnfreePredicate = p:
+          builtins.elem (nixpkgs.lib.getName p) [ "google-chrome" ];
+      };
       native = with pkgs; [ cmake ninja pkg-config ];
-      libraries = with pkgs; [ sqlite lz4 jansson curl ];
+      curlWs = pkgs.curl.override { websocketSupport = true; };
+      libraries = (with pkgs; [ sqlite lz4 jansson openssl ]) ++ [ curlWs ];
       package = pkgs.stdenv.mkDerivation {
         pname = "bsess";
         version = "0.1.0";
         src = self;
-        nativeBuildInputs = native;
+        nativeBuildInputs = native ++ [ pkgs.makeWrapper ];
         buildInputs = libraries;
         cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
+        postInstall = ''
+          wrapProgram $out/bin/bsess \
+            --set-default BSESS_FIREFOX_BINARY ${pkgs.firefox}/bin/firefox \
+            --set-default BSESS_GECKODRIVER_BINARY ${pkgs.geckodriver}/bin/geckodriver
+        '';
       };
     in {
       packages.${system} = { default = package; bsess = package; };
-      apps.${system}.default = { type = "app"; program = "${package}/bin/bsess"; };
-      apps.${system}.chrome-session = {
-        type = "app";
-        program = "${pkgs.writeShellScript "bsess-chrome-session" ''
-          export BSESS_CHROME_BINARY=${pkgs.google-chrome}/bin/google-chrome-stable
-          exec ${package}/bin/bsess browser launch chrome --temporary "$@"
-        ''}";
+      apps.${system} = {
+        default = {
+          type = "app";
+          program = "${package}/bin/bsess";
+          meta.description = "Scoped native browser-session inspection";
+        };
+        chrome-session = {
+          type = "app";
+          meta.description = "Temporary managed Google Chrome session";
+          program = "${pkgs.writeShellScript "bsess-chrome-session" ''
+            export BSESS_CHROME_BINARY=${pkgs.google-chrome}/bin/google-chrome-stable
+            exec ${package}/bin/bsess browser launch chrome --temporary "$@"
+          ''}";
+        };
       };
-      devShells.${system}.default = pkgs.mkShell {
-        packages = native ++ libraries ++ (with pkgs; [ python3 zsh fish clang-tools geckodriver ]);
-        BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
-      };
-      devShells.${system}.browsers = pkgs.mkShell {
-        packages = native ++ libraries ++ (with pkgs; [ python3 zsh fish firefox geckodriver google-chrome ]);
-        BSESS_CHROME_BINARY = "${pkgs.google-chrome}/bin/google-chrome-stable";
-        BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
+      devShells.${system} = {
+        default = pkgs.mkShell {
+          packages = native ++ libraries ++ (with pkgs; [ python3 zsh fish clang-tools geckodriver ]);
+          BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
+        };
+        browsers = pkgs.mkShell {
+          packages = native ++ libraries ++ (with pkgs; [
+            python3 zsh fish clang-tools firefox geckodriver google-chrome
+          ]);
+          BSESS_CHROME_BINARY = "${pkgs.google-chrome}/bin/google-chrome-stable";
+          BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
+        };
       };
     };
 }
