@@ -11,10 +11,11 @@
       };
       native = with pkgs; [ cmake ninja pkg-config ];
       curlWs = pkgs.curl.override { websocketSupport = true; };
-      libraries = (with pkgs; [ sqlite lz4 jansson openssl ]) ++ [ curlWs ];
+      libraries = (with pkgs; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [ curlWs ];
+      testPython = pkgs.python3.withPackages (p: [ p.pygobject3 p.cryptography ]);
       package = pkgs.stdenv.mkDerivation {
         pname = "bsess";
-        version = "0.1.0";
+        version = "0.2.0";
         src = self;
         nativeBuildInputs = native ++ [ pkgs.makeWrapper ];
         buildInputs = libraries;
@@ -44,15 +45,17 @@
       };
       devShells.${system} = {
         default = pkgs.mkShell {
-          packages = native ++ libraries ++ (with pkgs; [ python3 zsh fish clang-tools geckodriver ]);
+          packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [ dbus gobject-introspection gnome-keyring zsh fish clang-tools geckodriver ]);
           BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
+          BSESS_TEST_PYTHON = "${testPython}/bin/python3";
         };
         browsers = pkgs.mkShell {
-          packages = native ++ libraries ++ (with pkgs; [
-            python3 zsh fish clang-tools firefox geckodriver google-chrome
+          packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [
+            dbus gobject-introspection gnome-keyring zsh fish clang-tools firefox geckodriver google-chrome
           ]);
           BSESS_CHROME_BINARY = "${pkgs.google-chrome}/bin/google-chrome-stable";
           BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
+          BSESS_TEST_PYTHON = "${testPython}/bin/python3";
         };
       };
     };

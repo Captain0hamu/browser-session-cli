@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-#define BSESS_VERSION "0.1.0"
+#define BSESS_VERSION "0.2.0"
 #define BS_LIMIT (64u * 1024u * 1024u)
 enum {
     BS_USAGE = 2,
@@ -24,7 +24,7 @@ typedef struct {
 } bs_error;
 typedef struct {
     const char *browser, *profile, *tab, *url, *context, *top_level_site;
-    const char *instance, *backend, *format, *output, *binary, *patterns;
+    const char *instance, *backend, *format, *output, *binary, *patterns, *key_store;
     bool fetch, all, cookies, session, redact, headless, temporary;
     long timeout_ms;
 } bs_options;
@@ -62,7 +62,20 @@ json_t *bs_ff_tabs(const char *profile, bs_error *e);
 json_t *bs_ff_cookies(const char *profile, const bs_options *o, const char *url, json_t **source,
                       bs_error *e);
 json_t *bs_ff_doctor(const char *profile, bs_error *e);
-json_t *bs_chrome_offline_doctor(const char *profile, bs_error *e);
+json_t *bs_chrome_offline_doctor(const bs_options *o, bs_error *e);
+json_t *bs_chrome_offline_cookies(const char *profile, const bs_options *o, const char *url,
+                                  json_t **source, bs_error *e);
+typedef struct {
+    unsigned char *data;
+    size_t size;
+} bs_secret;
+json_t *bs_key_store_probe(const bs_options *o, bs_error *e);
+bool bs_key_store_read(const bs_options *o, bs_secret *secret, json_t **diagnostic, bs_error *e);
+void bs_secret_clear(bs_secret *secret);
+struct sqlite3;
+typedef json_t *(*bs_db_reader)(struct sqlite3 *db, void *context, bs_error *e);
+json_t *bs_private_db_read(const char *path, bs_db_reader reader, void *context, long timeout_ms,
+                           json_t **source, bs_error *e);
 
 json_t *bs_live_tabs(const bs_options *o, bs_error *e);
 json_t *bs_live_cookies(const bs_options *o, const char *url, json_t **source, bs_error *e);

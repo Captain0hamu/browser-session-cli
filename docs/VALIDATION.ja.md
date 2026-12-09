@@ -1,7 +1,9 @@
 # 検証記録
 
 実施日: 2026-12-09。別環境・別 browser build の互換性を保証する記録ではない。
-実ユーザーの Cookie/profile はテストに使用していない。
+自動 tests と fixture smoke は合成データのみ。
+実サイト手動確認の節に限り、ユーザーの明示許可を得て既存 Firefox profile を読み取った。
+実 Cookie/profile、account identity、応答 HTML は repo・検証ログへ保存していない。
 
 ## 環境
 
@@ -10,6 +12,8 @@
 - GCC 16.2.0、CMake 4.5.0、Ninja 1.13.2。
 - SQLite 3.54.0、liblz4 1.10.0、Jansson 2.15.1。
 - libcurl 8.23.0、OpenSSL 3.5.9。
+- GIO/GLib 2.90.1。追加の normal session-bus API client に使用。
+- gnome-keyring-daemon 50.0（実 Chrome offline smoke の隔離 service）。
 - libcurl は Nixpkgs の `websocketSupport = true` override を使用。
   標準 build には ws/wss protocol がなかったことを確認した。
 - Firefox 161.0、geckodriver 0.37.1。
@@ -32,18 +36,20 @@ Release と ASan/UBSan の両方で以下が成功。
 | suite | test methods |
 |---|---:|
 | CLI integration | 13 |
-| Bash/Zsh/Fish completion | 15 |
+| Bash/Zsh/Fish completion | 16 |
 | Firefox offline extra | 11 |
 | Live protocol / lifecycle | 16 |
-| 合計 | 55 |
+| Chrome offline / isolated key storage | 28 |
+| Manual checker consent / scope / redaction guards（合成・mock のみ） | 10 |
+| 合計 | 94 |
 
 観測した CTest 結果:
 
 ```text
-100% tests passed, 0 tests failed out of 4
+100% tests passed, 0 tests failed out of 6
 ```
 
-最終実行の suite 時間は Release 17.02 s、ASan/UBSan 24.95 s。
+実サイト checker の合成 guard tests 追加後、Release 20.00 s、ASan/UBSan 29.62 s を観測した。
 Subtests は上記 method 数に別加算していない。
 
 主な coverage:
@@ -62,6 +68,14 @@ Subtests は上記 method 数に別加算していない。
 - Browser/profile/manifest/process identity の不一致を拒否。
 - 起動結果の出力に失敗した場合の停止・cleanup。
 - Chrome offline の schema probe で元 profile に SHM を作らないこと。
+- 独立 D-Bus 上の合成 Secret Service / KWallet6 API、通常の caller identity、
+  locked/denied/missing/ambiguous、総期限、異常 reply、鍵の後始末。
+- `v11` の復号、host digest、padding、切断、未知 prefix、平文混在の拒否を個別確認。
+  不正 framing / 未対応 cipher / scope 内0件では鍵を読まない。
+- Schema 10 の現行列による合成入力、23 の digest なし、24 の digest あり、
+  v9 旧 boolean 列名の拒否、異常・重複 `meta.version`。
+  Schema 10..23 のすべての旧 browser を実機検証したものではない。
+- 小さい view DB からの巨大結果の拒否、再帰 query の期限・SIGINT と private copy cleanup。
 
 ## 実 browser smoke
 
@@ -106,20 +120,139 @@ Offline tabs の LZ4/JSON/history/generation は synthetic fixtures で検証。
 Live tab の取得は実 Firefox/Chrome で検証。
 外部サイトの認証成立や操作成功を検証したという意味ではない。
 
+## Chrome offline / normal OS key storage
+
+```bash
+nix develop .#browsers -c python3 tests/smoke_chrome_offline.py build-native/bsess
+```
+
+実 Google Chrome 158.0.8127.88 と実 gnome-keyring を、独立 D-Bus・HOME・XDG・
+専用 profile で実行。ブラウザが通常の Secret Service 経路で保存した合成 Cookie を使用し、
+schema 24 / `v11` の offline 復号と値の一致を観測した。
+`source.key_store.authorization_verified=true` を確認。
+Doctor の metadata probe について、`dbus-monitor --profile` の header-only 観測で
+secret read が発生しないことを確認した。秘密値・鍵・暗号文はログに出力しない。
+Browser / keyring の停止と temporary directory cleanup も確認した。
+同じ smoke を Release と ASan/UBSan の両 binary で実行し、以下の session 再利用検証を含め成功した。
+
+Source 照合と API・形式・再現方法は [Chrome offline](CHROME_OFFLINE.ja.md) に記録。
+KWallet5/6 は API 実装を持つが、実 KWallet daemon の認可 UI・鍵取得は未検証。
+合成 API の成功を実 desktop の認可成功とは扱わない。
+
+### 追加依頼: 抽出 Cookie／session ID の再利用
+
+同じ smoke に server-side session registry を持つ local fixture を追加し、
+runtime に生成した session ID を `auth_token` Cookie に保存した。
+Cookie 名の分類ではなく、fixture server の受理と state counter を確認した。
+
+| 検査 | 観測 |
+|---|---|
+| 別の空 profile の identity / POST | 401 / counter 0 |
+| Offline 抽出 Cookie の test-only CDP import | 属性・値の一致 |
+| 元 browser 停止・元 temporary profile 削除後の再訪 | identity 200 / synthetic account |
+| 復元先から認証必須 POST | 200 / counter 1 |
+| Logout で server session 失効後の同 Cookie replay | identity・POST とも401 / counter 1のまま |
+| 元の Cookie records / 両 instance manifest / native validation metadata | 変更なし |
+| 復元先 browser・keyring・一時領域 cleanup | PASS |
+
+別 process・別 profile・別 debugging connection を使用し、元 profile のコピーは行わない。
+復元前の未認証と失効後の拒否も必須とし、Cookie があるだけでログイン済みとは判定しない。
+この成功は fixture に限定した観測。本体の `validation=not-tested; candidates only` と
+live capability `server_validation=false` は変更しない。
+任意の外部サイト、MFA・端末 binding、CSRF 要件の成立を保証するものではない。
+
+## 明示許可による実サイト手動確認
+
+ユーザーから「この local の Firefox の既存 tab の session を使用してよい」と
+明示許可を受け、GitHub の認証必須ページ `/settings/profile` を対象に選択した。
+既存 Firefox から native `bsess` の URL-scoped offline backend で Cookie を読み、
+値をメモリ内だけで再利用して、同一 HTTPS origin への読み取り GET を比較した。
+Redirect は自動追従せず、他 origin へ Cookie header を送らない。
+
+| 検査 | 観測 |
+|---|---|
+| Cookie なし | HTTP 302、login への redirect、server identity なし |
+| 抽出 Cookie の再利用 | HTTP 200、login redirect なし、応答内の server identity あり |
+
+単なる公開ページの200や Cookie 名の一致ではなく、
+未認証の対照と認証必須ページの server response を比較した。
+Account identity の実値、Cookie/token、profile path、HTML は出力・保存しない。
+既存 tab の navigation、既存 profile への書込み、logout・session 失効、
+投稿・購入・設定変更は行っていない。
+この結果は当該サイト・当該時点の読み取り操作に限る。
+元 session の失効試験や、任意の実サイトの POST / CSRF 成功の証拠ではない。
+Native CLI のすべての抽出結果を server 検証済みへ変更するものでもない。
+
+同じ実サイトで、別の空の managed Firefox への Cookie import によるログイン復元も確認した。
+テスト用 checker のみが通常の WebDriver API を使用し、本体に Cookie 注入機能は追加していない。
+
+```bash
+nix develop -c bash -c '
+  export BSESS_GECKODRIVER_BINARY="$(command -v geckodriver)"
+  python3 tests/check_real_firefox.py build-native/bsess \
+    --allow-real-profile --temporary-session-lifetime --context 0
+'
+```
+
+この checker は既存 profile を読むため、CI / CTest からは実行しない。
+`--help` と明示許可なしの呼出しは profile・browser・network にアクセスしない。
+Source の GitHub tab が通常 container にあることを確認し、他 container・partition を混ぜない。
+Cookie・account identity・応答 HTML・profile path は出力しない。
+
+| 別 Firefox での実サイト検査 | 観測 |
+|---|---|
+| Firefox / geckodriver | 161.0 / 0.37.1 |
+| 空 profile の認証必須 GET | login へ redirect 後200、server identity なし＝未認証 |
+| Cookie import 後の同 GET | `/settings/profile` で200、server identity あり＝認証成立 |
+| 元 profile を launch したか | いいえ |
+| 専用 browser の停止・一時 profile / directory 削除 | PASS |
+
+**制限:** Source の schema 17 には `isSession` 列がなく、lifetime は unknown。
+明示した `--temporary-session-lifetime` により、復元先の disposable profile でのみ
+unknown 項目の expiry を省略し session Cookie として再利用した。
+元 Cookie が session-only / persistent のどちらかは推測せず、
+完全な lifetime / TTL の復元は成功条件に含めていない。
+既知の domain・path・host-only・Secure・HttpOnly・SameSite・非 partitioned context は検査する。
+元 session の logout / revoke は行わず、実サイトの認証必須読み取り GET だけを確認した。
+
 ## Nix package / install
 
 ```bash
 nix build
 ./result/bin/bsess --version
 find -L result/share -maxdepth 4 -type f
+nix develop -c python3 tests/test_chrome_offline.py result/bin/bsess
+nix develop .#browsers -c python3 tests/smoke_chrome_offline.py result/bin/bsess
 ```
 
-`bsess 0.1.0` と、rule DB および Bash/Zsh/Fish completion の配置を確認。
+`bsess 0.2.0` と、rule DB および Bash/Zsh/Fish completion の配置を確認。
 Package は Firefox/geckodriver の既定 binary path を wrapper で与える。
 Chrome package は `.#chrome-session` または `.#browsers` を選んだ場合に利用する。
 System configuration や permanent user package profile は変更しない。
 
 ## 性能
+
+### 0.2.0 の再測定
+
+2026-12-09、同じ local host の Release binary、合成 Firefox DB 10,000 rows、
+URL 一致1,000 rows、20回の fresh-process 実行で再測定した。
+
+| metric | native 0.2.0 |
+|---|---:|
+| Warm median | 20.74 ms |
+| Warm p95 | 24.20 ms |
+| Data-cache eviction を要求した median | 19.71 ms |
+| CPU median | 18.25 ms |
+| Warm peak RSS 最大 | 27,328 KiB |
+
+通常 read の fixture に限る。Chrome key storage、private-copy、別端末の速度ではない。
+今回は Python reference との同時比較を実施していない。
+以下の baseline との差を GIO だけに帰属させたり、cold の方が速いと一般化したりしない。
+並行作業中の同 host 上の測定であり、負荷や cache の影響も含む。
+
+### 0.1.0 baseline
+
+以下は GIO 依存追加前の計測記録で、0.2.0 の speedup を表すものではない。
 
 ```bash
 python3 tests/benchmark.py build-native/bsess --rows 10000 --rounds 20
@@ -161,14 +294,16 @@ Firefox copy の bytes は native source metadata に別途記録する。
 
 ## 未対応・未検証
 
-- Chrome offline の復号/key-storage provider は未実装。抽出は exit 4。
-  Doctor は read-only in-memory schema image の metadata、または
-  WAL/rollback 状態による defer を表示し、元 DB を SQLite で開かない。
+- Chrome offline は plaintext field / `v11`、schema 10..24 に限定。
+  Portal / `v10` / basic / 空鍵 fallback、locked store の自動 unlock はない。
+  Doctor の schema probe は WAL/rollback 状態では defer するが、
+  抽出は private DB+WAL snapshot を使用する。
 - Managed instance 以外への live attach、persistent managed profile、
   authenticated request、token refresh、DOM/storage/header 取得、
   tab の navigate/close、Cookie 注入は提供していない。
-- SameSite/partition の実 request eligibility、server session validity、
-  外部サイト固有の必須 credential の組み合わせは未検証。
+- SameSite/partition の一般的な request eligibility、任意の server session validity、
+  外部サイト固有の必須 credential の一般的な組み合わせは未検証。
+  上記の実サイト手動確認は GitHub の読み取り GET の限定的な成功記録である。
 - Debugging の loopback TCP は user 単位の認証境界ではない。
   Shared host では別途 network/process isolation が必要。
 - Stable stat と quick_check は atomic/latest snapshot の証明ではない。

@@ -1572,6 +1572,12 @@ json_t *bs_browser_launch(const bs_options *o, bs_error *e)
         return NULL;
     }
     bool chrome = !strcmp(o->browser, "chrome");
+    const char *kde_version = getenv("KDE_SESSION_VERSION");
+    if (chrome && o->key_store && !strcmp(o->key_store, "kwallet") &&
+        (!kde_version || (strcmp(kde_version, "5") && strcmp(kde_version, "6")))) {
+        bs_fail(e, BS_USAGE, "Chrome KWallet launch requires explicit KDE_SESSION_VERSION=5 or 6");
+        return NULL;
+    }
     if (!curl_has_websocket()) {
         bs_fail(e, BS_UNSUPPORTED,
                 "libcurl lacks WebSocket support; use nix develop with curl.override { "
@@ -1654,6 +1660,12 @@ json_t *bs_browser_launch(const bs_options *o, bs_error *e)
     chrome_args[argc++] = "--remote-debugging-port=0";
     chrome_args[argc++] = "--no-first-run";
     chrome_args[argc++] = "--no-default-browser-check";
+    if (o->key_store && !strcmp(o->key_store, "secret-service"))
+        chrome_args[argc++] = "--password-store=gnome-libsecret";
+    else if (o->key_store && !strcmp(o->key_store, "kwallet")) {
+        chrome_args[argc++] =
+            !strcmp(kde_version, "5") ? "--password-store=kwallet5" : "--password-store=kwallet6";
+    }
     if (o->headless)
         chrome_args[argc++] = "--headless=new";
     chrome_args[argc++] = (char *)(o->url ? o->url : "about:blank");

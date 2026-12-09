@@ -67,6 +67,7 @@ class CLI(unittest.TestCase):
         self.profile = self.root / "profile"
         self.db = fixture(self.profile)
         self.env = dict(os.environ, HOME=str(self.root))
+        self.env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(self.root / "missing-session-bus")
         self.env.pop("XDG_RUNTIME_DIR", None)
 
     def tearDown(self):
@@ -200,7 +201,7 @@ class CLI(unittest.TestCase):
         doctor = self.run_cli("doctor", "-b", "firefox", "--profile", str(self.profile), "--format", "json")
         self.assertNotIn("TEST-SESSION-ONLY", doctor.stdout)
         self.run_cli("-b", "chrome", "--backend", "offline",
-                     "--profile", str(self.profile), "--url", "https://example.test/", "-ac", code=4)
+                     "--profile", str(self.profile), "--url", "https://example.test/", "-ac", code=3)
         self.run_cli("-b", "firefox", "--backend", "offline", "--instance", "invalid", "-ac",
                      "--url", "https://example.test/", code=2)
 
@@ -216,7 +217,8 @@ class CLI(unittest.TestCase):
             "--profile", str(chrome), "--format", "json").stdout)
         self.assertFalse(report["cookie_extraction"])
         self.assertEqual(report["encrypted_records"], 1)
-        self.assertIn("not-implemented", report["key_storage_provider"])
+        self.assertEqual(report["key_storage_provider"], "normal-user-session-api")
+        self.assertIn("key_store", report)
         self.assertNotIn("SYNTHETIC-ENCRYPTED", json.dumps(report))
 
     def test_chrome_wal_probe_has_no_source_side_effects(self):

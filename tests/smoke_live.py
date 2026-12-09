@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 
@@ -59,9 +61,16 @@ def main():
         if len(matching) != 1:
             raise RuntimeError("fixture tab not found uniquely")
         selected = matching[0]["id"]
-        all_report = run(*flags, "--tab", selected, "-acs")
-        records = all_report["cookies"]
-        by_name = {c["name"]: c for c in records}
+        deadline = time.monotonic() + 20
+        while True:
+            all_report = run(*flags, "--tab", selected, "-acs")
+            records = all_report["cookies"]
+            by_name = {c["name"]: c for c in records}
+            if {"sessionid", "csrftoken", "theme", "auth_token"} <= by_name.keys():
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Synthetic page cookies did not become visible to live backend")
+            time.sleep(0.05)
         assert by_name["sessionid"]["value"] == "TEST-LIVE-SESSION"
         assert by_name["csrftoken"]["value"] == "TEST-LIVE-CSRF"
         assert by_name["theme"]["value"] == "TEST-LIVE-PREFERENCE"
@@ -113,4 +122,21 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("BSESS_LIVE_SMOKE_ISOLATED") == "1":
+        main()
+    else:
+        with tempfile.TemporaryDirectory(prefix="bsess-live-smoke-", dir="/tmp/opencode") as tmp:
+            root = Path(tmp)
+            for name in ("home", "runtime", "config", "data", "cache"):
+                (root / name).mkdir(mode=0o700)
+            env = dict(os.environ, HOME=str(root / "home"),
+                       XDG_RUNTIME_DIR=str(root / "runtime"), XDG_CONFIG_HOME=str(root / "config"),
+                       XDG_DATA_HOME=str(root / "data"), XDG_CACHE_HOME=str(root / "cache"),
+                       TMPDIR=str(root / "runtime"), BSESS_LIVE_SMOKE_ISOLATED="1",
+                       DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "no-session-bus"),
+                       DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + str(root / "no-system-bus"))
+            for name in ("DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE", "GNOME_KEYRING_CONTROL",
+                         "KDE_SESSION_VERSION", "KDE_FULL_SESSION"):
+                env.pop(name, None)
+            raise SystemExit(subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], env=env).returncode)

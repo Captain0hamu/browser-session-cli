@@ -95,6 +95,7 @@ static bool parse(int argc, char **argv, bs_options *o, int *pos, bs_error *e)
         else VAL("output", output);
         else VAL("binary", binary);
         else VAL("patterns", patterns);
+        else VAL("key-store", key_store);
         else FLAG("fetch", fetch);
         else FLAG("all", all);
         else FLAG("cookie", cookies);
@@ -139,6 +140,8 @@ static bool parse(int argc, char **argv, bs_options *o, int *pos, bs_error *e)
         bs_fail(e, BS_USAGE, "Unknown backend");
     else if (!enum_ok(o->format, "text", "json", "ndjson"))
         bs_fail(e, BS_USAGE, "Unknown format");
+    else if (o->key_store && !enum_ok(o->key_store, "auto", "secret-service", "kwallet"))
+        bs_fail(e, BS_USAGE, "Unknown key store");
     else if (o->all && o->fetch)
         bs_fail(e, BS_USAGE, "--all and --fetch are mutually exclusive");
     else if (o->instance && !strcmp(o->backend, "offline"))
@@ -499,7 +502,7 @@ int main(int argc, char **argv)
         o.session = true;
     if (!live && !strcmp(o.browser, "chrome")) {
         if (!strcmp(cmd, "doctor")) {
-            result = bs_chrome_offline_doctor(o.profile, &e);
+            result = bs_chrome_offline_doctor(&o, &e);
             if (!result)
                 goto error;
             o.redact = true;
@@ -507,13 +510,24 @@ int main(int argc, char **argv)
                 goto error;
             goto done;
         }
-        bs_fail(&e, BS_UNSUPPORTED,
-                "Chrome offline encrypted-cookie access is unsupported; use a managed live "
-                "--instance. No key or protection bypass is attempted.");
-        goto error;
+        if (strcmp(cmd, "extract") || o.tab) {
+            bs_fail(&e, BS_UNSUPPORTED,
+                    "Chrome offline requires an explicit --url; saved tabs are unsupported");
+            goto error;
+        }
+        if (!o.profile) {
+            bs_fail(&e, BS_USAGE, "Chrome offline requires an explicit --profile directory");
+            goto error;
+        }
+        if (o.context && strcmp(o.context, "default")) {
+            bs_fail(&e, BS_USAGE,
+                    "Chrome offline context is the explicitly selected profile (default)");
+            goto error;
+        }
+        o.context = "default";
     }
     double stage = bs_now();
-    if (!live) {
+    if (!live && !strcmp(o.browser, "firefox")) {
         profile = bs_ff_profile(o.profile, &e);
         if (!profile)
             goto error;
@@ -583,7 +597,9 @@ int main(int argc, char **argv)
         o.context = "0";
     stage = bs_now();
     cookies = live ? bs_live_cookies(&o, o.url, &source, &e)
-                   : bs_ff_cookies(profile, &o, o.url, &source, &e);
+              : !strcmp(o.browser, "chrome")
+                  ? bs_chrome_offline_cookies(o.profile, &o, o.url, &source, &e)
+                  : bs_ff_cookies(profile, &o, o.url, &source, &e);
     if (!cookies)
         goto error;
     cookies_ms = (bs_now() - stage) * 1000;
@@ -628,11 +644,15 @@ int main(int argc, char **argv)
     json_array_append_new(
         limits,
         json_string("SameSite/request eligibility and server acceptance are not validated."));
-    if (!live)
+    if (!live && !strcmp(o.browser, "firefox"))
         json_array_append_new(
             limits,
             json_string(
                 "Only disk-persisted Firefox records; memory-only/private cookies may be absent."));
+    if (!live && !strcmp(o.browser, "chrome"))
+        json_array_append_new(
+            limits, json_string("Only disk-persisted Chrome records; unflushed, memory-only and "
+                                "private cookies may be absent; offline state may be stale."));
     if (o.cookies)
         json_object_set(result, "cookies", cookies);
     if (o.session)

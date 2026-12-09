@@ -28,6 +28,7 @@ static const bs_optdef options[] = {
     {"redact", 0, false, NULL, "Hide secret values"},
     {"binary", 0, true, NULL, "Specify a browser executable"},
     {"patterns", 0, true, NULL, "Specify a rule file"},
+    {"key-store", 0, true, "auto secret-service kwallet", "Select the normal OS key store"},
     {"headless", 0, false, NULL, "Launch without a browser window"},
     {"temporary", 0, false, NULL, "Use a temporary managed profile"},
     {"timeout-ms", 0, true, NULL, "Set the operation timeout in milliseconds"},

@@ -502,7 +502,7 @@ static void sql_error(bs_error *e, int rc)
                : basic == SQLITE_CORRUPT || basic == SQLITE_NOTADB ? BS_SOURCE
                                                                    : BS_IO;
     /* SQLite messages can contain user data; report only the numeric status. */
-    bs_fail(e, code, "Firefox Cookie database read failed (SQLite status %d)", rc);
+    bs_fail(e, code, "Cookie database read failed (SQLite status %d)", rc);
 }
 
 static sqlite3 *open_readonly(const char *path, bs_error *e)
@@ -575,7 +575,7 @@ static bool inspect_db(const char *db, db_identity *id, bs_error *e)
     if (!optional_stat(db, &id->db, &exists, e))
         return false;
     if (!exists) {
-        bs_fail(e, BS_SOURCE, "Firefox Cookie database is missing");
+        bs_fail(e, BS_SOURCE, "Selected Cookie database is missing");
         return false;
     }
     char *wal = malloc(strlen(db) + 9), *journal = malloc(strlen(db) + 9);
@@ -640,6 +640,16 @@ static void cancel_copy(int sig)
 }
 
 typedef struct {
+    double deadline;
+} db_read_control;
+
+static int db_read_stopped(void *opaque)
+{
+    const db_read_control *control = opaque;
+    return cancelled || (control && bs_now() >= control->deadline);
+}
+
+typedef struct {
     struct sigaction old[4];
     bool installed[4];
 } signal_scope;
@@ -676,7 +686,7 @@ static void end_signals(signal_scope *scope)
 }
 
 static bool copy_file(const char *from, const char *to, const struct stat *expected,
-                      unsigned long long *copied_bytes, bs_error *e)
+                      unsigned long long *copied_bytes, db_read_control *control, bs_error *e)
 {
     int in = open(from, O_RDONLY | O_CLOEXEC | O_NOFOLLOW), out = -1;
     bool ok = false;
@@ -700,7 +710,7 @@ static bool copy_file(const char *from, const char *to, const struct stat *expec
     }
     char buffer[65536];
     off_t copied = 0;
-    while (copied < before.st_size && !cancelled) {
+    while (copied < before.st_size && !db_read_stopped(control)) {
         off_t remaining = before.st_size - copied;
         size_t count = remaining < (off_t)sizeof(buffer) ? (size_t)remaining : sizeof(buffer);
         ssize_t n = read(in, buffer, count);
@@ -711,7 +721,7 @@ static bool copy_file(const char *from, const char *to, const struct stat *expec
             goto done;
         }
         size_t written = 0;
-        while (written < (size_t)n && !cancelled) {
+        while (written < (size_t)n && !db_read_stopped(control)) {
             ssize_t m = write(out, buffer + written, (size_t)n - written);
             if (m < 0 && errno == EINTR)
                 continue;
@@ -724,8 +734,8 @@ static bool copy_file(const char *from, const char *to, const struct stat *expec
         }
         copied += n;
     }
-    if (cancelled) {
-        bs_fail(e, BS_BUSY, "Offline database read cancelled");
+    if (db_read_stopped(control)) {
+        bs_fail(e, BS_BUSY, "Offline database read cancelled or timed out");
         goto done;
     }
     if (fstat(in, &after) || !same_stat(&before, &after)) {
@@ -762,7 +772,8 @@ static void remove_copy(const char *directory)
 }
 
 static sqlite3 *private_snapshot(const char *original, char **directory, db_identity *identity,
-                                 unsigned long long *copied_bytes, bs_error *e)
+                                 unsigned long long *copied_bytes, db_read_control *control,
+                                 bs_error *e)
 {
     char *root = bs_runtime_root(e);
     if (!root)
@@ -792,15 +803,15 @@ static sqlite3 *private_snapshot(const char *original, char **directory, db_iden
         goto done;
     }
     sprintf(original_wal, "%s-wal", original);
-    for (int attempt = 0; attempt < 3 && !cancelled; ++attempt) {
+    for (int attempt = 0; attempt < 3 && !db_read_stopped(control); ++attempt) {
         db_identity before, after;
         unlink(dbpath);
         unlink(walpath);
         if (!inspect_db(original, &before, e))
             break;
-        bool copied = copy_file(original, dbpath, &before.db, copied_bytes, e) &&
+        bool copied = copy_file(original, dbpath, &before.db, copied_bytes, control, e) &&
                       (!before.has_wal || !before.wal.st_size ||
-                       copy_file(original_wal, walpath, &before.wal, copied_bytes, e));
+                       copy_file(original_wal, walpath, &before.wal, copied_bytes, control, e));
         if (!copied) {
             if (e->code == BS_BUSY)
                 continue;
@@ -815,6 +826,7 @@ static sqlite3 *private_snapshot(const char *original, char **directory, db_iden
         db = open_readonly(dbpath, e);
         if (!db)
             break;
+        sqlite3_progress_handler(db, 1000, db_read_stopped, control);
         sqlite3_stmt *check = NULL;
         int rc = sqlite3_prepare_v2(db, "PRAGMA quick_check", -1, &check, NULL);
         if (rc == SQLITE_OK)
@@ -827,13 +839,19 @@ static sqlite3 *private_snapshot(const char *original, char **directory, db_iden
         if (!valid) {
             sqlite3_close(db);
             db = NULL;
-            bs_fail(e, BS_SOURCE, "Private Cookie database failed quick_check");
+            bs_fail(e, db_read_stopped(control) ? BS_BUSY : BS_SOURCE,
+                    "Private Cookie database quick_check failed or was interrupted");
             break;
         }
         *identity = before;
         break;
     }
 done:
+    if (db_read_stopped(control)) {
+        sqlite3_close(db);
+        db = NULL;
+        bs_fail(e, BS_BUSY, "Offline database read cancelled or timed out");
+    }
     free(dbpath);
     free(walpath);
     free(original_wal);
@@ -1341,7 +1359,7 @@ json_t *bs_ff_cookies(const char *profile, const bs_options *o, const char *url,
         begin_signals(&scope);
         handling_signals = true;
         double copy_start = bs_now();
-        db = private_snapshot(path, &directory, &id, &copied_bytes, e);
+        db = private_snapshot(path, &directory, &id, &copied_bytes, NULL, e);
         copy_ms = (bs_now() - copy_start) * 1000.0;
         if (db) {
             query_start = bs_now();
@@ -1389,6 +1407,56 @@ json_t *bs_ff_cookies(const char *profile, const bs_options *o, const char *url,
     e->code = 0;
     e->message[0] = 0;
     return out;
+}
+
+json_t *bs_private_db_read(const char *path, bs_db_reader reader, void *context, long timeout_ms,
+                           json_t **source, bs_error *e)
+{
+    if (source)
+        *source = NULL;
+    db_identity id;
+    if (!inspect_db(path, &id, e))
+        return NULL;
+    signal_scope scope;
+    begin_signals(&scope);
+    char *directory = NULL;
+    unsigned long long copied_bytes = 0;
+    double start = bs_now();
+    db_read_control control = {.deadline =
+                                   start + (double)(timeout_ms > 0 ? timeout_ms : 10000) / 1000};
+    sqlite3 *db = private_snapshot(path, &directory, &id, &copied_bytes, &control, e);
+    json_t *result = NULL;
+    if (db) {
+        e->code = 0;
+        e->message[0] = 0;
+        result = reader(db, context, e);
+        sqlite3_close(db);
+    }
+    remove_copy(directory);
+    free(directory);
+    if (db_read_stopped(&control)) {
+        json_decref(result);
+        result = NULL;
+        bs_fail(e, BS_BUSY, "Offline database read cancelled or timed out");
+    }
+    end_signals(&scope);
+    if (result && source) {
+        char generation_id[32], wal_id[32] = "";
+        generation(&id.db, NULL, 0, generation_id);
+        if (id.has_wal)
+            generation(&id.wal, NULL, 0, wal_id);
+        *source = json_pack("{s:s,s:I,s:I,s:s,s:s,s:f,s:b}", "access_path", "private-copy",
+                            "copied_bytes", (json_int_t)copied_bytes, "database_bytes",
+                            (json_int_t)id.db.st_size, "generation", generation_id,
+                            "wal_generation", wal_id, "snapshot_and_query_ms",
+                            (bs_now() - start) * 1000, "atomic_snapshot_proven", 0);
+        if (!*source) {
+            json_decref(result);
+            result = NULL;
+            bs_fail(e, BS_IO, "Cannot allocate snapshot metadata");
+        }
+    }
+    return result;
 }
 
 json_t *bs_ff_doctor(const char *profile, bs_error *e)

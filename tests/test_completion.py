@@ -26,7 +26,7 @@ FLAGS = {
     "fetch", "all", "cookie", "session", "browser", "profile", "tab", "url",
     "context", "top-level-site", "instance", "backend", "format", "output",
     "redact", "binary", "patterns", "headless", "temporary", "timeout-ms",
-    "help", "version",
+    "help", "version", "key-store",
 }
 SHORT = {"-f", "-a", "-c", "-s", "-b", "-h", "-v"}
 ROOT = {"profiles", "tabs", "doctor", "completion", "browser"}
@@ -111,6 +111,11 @@ class CompletionTests(unittest.TestCase):
             self.assertEqual(self.candidates("--url", ""), [])
         self.assertEqual(self.candidates("--profile", ""), [])
         self.assertFalse((self.root / "runtime" / "bsess").exists())
+
+    def test_key_store_enum_is_static(self):
+        self.assertEqual(self.candidates("--key-store", "s"), ["secret-service"])
+        self.assertEqual(self.candidates("--key-store=kw"), ["--key-store=kwallet"])
+        self.assertFalse(self.marker.exists())
 
     def test_metadata_cache_invalid(self):
         base = {"schema_version": 1, "updated_at": int(time.time()),
