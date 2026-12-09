@@ -21,7 +21,7 @@ class ReleaseTests(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.project = self.base / 'project'
         (self.project / 'tools').mkdir(parents=True)
-        for name in ('install.sh.in', 'tools/build-release.py'):
+        for name in ('install.sh.in', 'tools/build-release.py', 'LICENSE'):
             shutil.copyfile(ROOT / name, self.project / name)
         self.config = {
             'schema_version': 1, 'name': 'seshpeek', 'legacy_name': 'bsess',
@@ -33,20 +33,21 @@ class ReleaseTests(unittest.TestCase):
         self.tool = self.project / 'tools/build-release.py'
         self.run_tool('--generate')
         self.binary = self.base / 'seshpeek'
-        self.binary.write_text('#!/bin/sh\necho "seshpeek 0.3.0 synthetic"\n')
+        self.binary.write_text('#!/bin/sh\necho "seshpeek 0.3.0"\n')
         self.binary.chmod(0o755)
         self.materials = self.base / 'materials'
         self.materials.mkdir()
         files = {
             'bin/seshpeek': self.binary.read_text(),
-            'LICENSE': 'Synthetic MIT fixture only\n',
+            'LICENSE': (ROOT / 'LICENSE').read_text(),
             'README.txt': 'Synthetic support materials\n',
             'relink/relink.sh': '#!/bin/sh\nexit 0\n',
             'relink/link.map': 'synthetic link map\n',
             'relink/link-trace.txt': '/nix/store/test-lib/lib/libfixture.a\n',
             'relink/objects/main.o': 'synthetic object\n',
             'relink/inputs/test-lib/lib/libfixture.a': 'synthetic archive\n',
-            'source/application/LICENSE': 'Synthetic MIT fixture only\n',
+            'source/application/LICENSE': (ROOT / 'LICENSE').read_text(),
+            'source/application/release.json': json.dumps(self.config),
             'source/application/flake.lock': '{}\n',
             'source/nixpkgs.tar.gz': 'synthetic recipes archive\n',
             'build/application-derivation.json': '{}\n',
@@ -59,7 +60,7 @@ class ReleaseTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(value)
         inventory = [{
-            'name': 'fixture-1', 'version': '1', 'derivation': '/nix/store/test.drv',
+            'name': 'fixture-1', 'version': '1', 'kind': 'linked', 'derivation': '/nix/store/test.drv',
             'link_inputs': ['/nix/store/test-lib/lib/libfixture.a'],
             'sources': ['/nix/store/test-src'], 'patches': [],
             'materials': ['/nix/store/test-src'], 'notice_files': ['test-src/COPYING'],
@@ -125,7 +126,7 @@ class ReleaseTests(unittest.TestCase):
         result = subprocess.run(['/bin/sh', str(self.output / 'install.sh'), '--prefix', str(prefix),
                                  '--artifact-dir', str(self.output)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('synthetic', subprocess.check_output([str(prefix / 'bin/seshpeek')], text=True))
+        self.assertEqual('seshpeek 0.3.0\n', subprocess.check_output([str(prefix / 'bin/seshpeek')], text=True))
         result = subprocess.run(['/bin/sh', str(self.output / 'install.sh'), '--prefix', str(prefix), '--uninstall'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -207,6 +208,89 @@ class ReleaseTests(unittest.TestCase):
         path.write_text(json.dumps(inventory))
         self.refresh_hashes()
         self.assertIn('license/notice', self.build(ok=False).stderr)
+
+    def test_material_source_config_mismatch_rejected(self):
+        path = self.materials / 'source/application/release.json'
+        for field, value in [('version', '0.2.0'), ('name', 'oldname'), ('repository', 'other/repository')]:
+            with self.subTest(field=field):
+                changed = dict(self.config, **{field: value})
+                path.write_text(json.dumps(changed))
+                self.refresh_hashes()
+                self.assertIn('does not match current release config', self.build(ok=False).stderr)
+                self.assertFalse(self.output.exists())
+
+    def change_fixture_binary(self, script):
+        self.binary.write_text(script)
+        (self.materials / 'bin/seshpeek').write_bytes(self.binary.read_bytes())
+        self.refresh_hashes()
+
+    def test_actual_binary_name_and_version_mismatch_rejected(self):
+        for output in ('bsess 0.3.0', 'seshpeek 0.2.0', 'seshpeek 0.3.0 extra'):
+            with self.subTest(output=output):
+                self.change_fixture_binary('#!/bin/sh\nprintf "%s\\n" "' + output + '"\n')
+                self.assertIn('--version does not match', self.build(ok=False).stderr)
+                self.assertFalse(self.output.exists())
+
+    def test_binary_version_check_is_timeout_bounded(self):
+        self.change_fixture_binary('#!/bin/sh\nexec sleep 20\n')
+        self.assertIn('--version timed out', self.build(ok=False).stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_binary_check_only_passes_version_argument(self):
+        self.change_fixture_binary('#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = --version ] || exit 4\nprintf "seshpeek 0.3.0\\n"\n')
+        self.build()
+        text = (self.output / 'seshpeek-0.3.0-linux-x86_64.THIRD_PARTY_NOTICES').read_text()
+        self.assertIn('https://github.com/Captain0hamu/seshpeek/releases/download/v0.3.0/seshpeek-0.3.0-linux-x86_64-materials.tar.gz', text)
+
+    def test_license_must_equal_approved_root_license(self):
+        for name in ('LICENSE', 'source/application/LICENSE'):
+            with self.subTest(name=name):
+                path = self.materials / name
+                original = path.read_bytes()
+                path.write_text('Not the approved MIT license')
+                self.refresh_hashes()
+                self.assertIn('approved root MIT LICENSE', self.build(ok=False).stderr)
+                path.write_bytes(original)
+
+    def add_component(self, kind, evidence=True):
+        path = self.materials / 'inventory.json'
+        inventory = json.loads(path.read_text())
+        component = dict(inventory[0], name='support-fixture', derivation='/nix/store/support.drv',
+                         kind=kind, link_inputs=[])
+        (self.materials / 'build/support.drv.json').write_text('{}\n')
+        if kind == 'header':
+            component['compile_inputs'] = ['/nix/store/header-root/include/header.h']
+            if evidence:
+                (self.materials / 'relink/header-dependencies.txt').write_text('/nix/store/header-root/include/header.h\n')
+        if kind == 'linker-support':
+            component.update(supporting_linker_or_conservative_dependency=True,
+                             supporting_dependency_of=['/nix/store/support.drv'],
+                             supporting_tool_inputs=['/nix/store/linker/bin/ld'])
+            if evidence:
+                (self.materials / 'relink/tools').mkdir(exist_ok=True)
+                (self.materials / 'relink/tools/ld').write_text('synthetic linker tool')
+        inventory.append(component)
+        path.write_text(json.dumps(inventory))
+        self.refresh_hashes()
+
+    def test_header_only_requires_declared_kind_and_evidence(self):
+        self.add_component('header', evidence=False)
+        self.assertIn('compile-dependency evidence', self.build(ok=False).stderr)
+        (self.materials / 'relink/header-dependencies.txt').write_text('/nix/store/header-root/include/header.h\n')
+        self.refresh_hashes()
+        self.build()
+
+    def test_linker_support_requires_declared_kind_and_evidence(self):
+        self.add_component('linker-support', evidence=False)
+        self.assertIn('supporting-linker evidence', self.build(ok=False).stderr)
+        (self.materials / 'relink/tools').mkdir()
+        (self.materials / 'relink/tools/ld').write_text('synthetic linker tool')
+        self.refresh_hashes()
+        self.build()
+
+    def test_linked_component_cannot_silently_have_no_link_inputs(self):
+        self.add_component('linked')
+        self.assertIn('linker-trace evidence', self.build(ok=False).stderr)
 
 
 if __name__ == '__main__':

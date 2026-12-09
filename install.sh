@@ -12,6 +12,7 @@ usage() {
     echo "Usage: sh install.sh [--prefix PATH] [--version X.Y.Z] [--dry-run]"
     echo "                     [--update | --rollback | --uninstall] [--artifact-dir PATH]"
     echo "Supported target: linux-x86_64. No sudo, shell or browser configuration changes."
+    echo "Prerequisite: Linux kernel >= 5.3 (pidfd APIs); version checks do not prove sandbox/runtime compatibility."
 }
 prefix=${HOME:?HOME must be set}/.local
 version=$DEFAULT_VERSION
@@ -36,12 +37,16 @@ done
 while [ "$prefix" != / ] && [ "${prefix%/}" != "$prefix" ]; do prefix=${prefix%/}; done
 while [ -n "$artifact_dir" ] && [ "$artifact_dir" != / ] && [ "${artifact_dir%/}" != "$artifact_dir" ]; do artifact_dir=${artifact_dir%/}; done
 valid_version() {
+    [ "${#1}" -le 64 ] || return 1
     case $1 in ''|*[!0-9.]*|.*|*.|*..*) return 1;; esac
     oldifs=$IFS; IFS=.; set -- $1; IFS=$oldifs
     [ "$#" -eq 3 ]
 }
 valid_version "$version" || die 'Version must be a fixed numeric X.Y.Z'
-for cmd in uname id stat dirname mkdir rmdir mktemp mv cp chmod ln readlink rm cmp cat; do
+command -v uname >/dev/null 2>&1 || die 'Missing dependency: uname'
+target=$(uname -s)-$(uname -m)
+[ "$target" = Linux-x86_64 ] || die "Unsupported target: $target (supported: linux-x86_64)"
+for cmd in uname id stat dirname mkdir rmdir mktemp mv cp chmod ln readlink rm cmp cat flock; do
     command -v "$cmd" >/dev/null 2>&1 || die "Missing dependency: $cmd"
 done
 if command -v sha256sum >/dev/null 2>&1; then hash_tool=sha256sum
@@ -51,8 +56,30 @@ hash() {
     if [ "$hash_tool" = sha256sum ]; then sha256sum "$1"; else shasum -a 256 "$1"; fi
 }
 digest() { result=$(hash "$1") || die 'Hash command failed'; echo "${result%% *}"; }
-target=$(uname -s)-$(uname -m)
-[ "$target" = Linux-x86_64 ] || die "Unsupported target: $target (supported: linux-x86_64)"
+make_manifest() {
+    for manifest_file in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION; do
+        checksum=$(digest "$1/$manifest_file") || return 1
+        printf '%s  %s\n' "$checksum" "$manifest_file" || return 1
+    done
+}
+kernel=$(uname -r) || die 'Cannot determine Linux kernel release'
+[ "${#kernel}" -le 128 ] || die 'Unparseable Linux kernel release'
+case $kernel in ''|*[!A-Za-z0-9._+-]*|.*) die 'Unparseable Linux kernel release';; esac
+case $kernel in *.*) ;; *) die 'Unparseable Linux kernel release';; esac
+kernel_major=${kernel%%.*}
+kernel_rest=${kernel#*.}
+kernel_minor=${kernel_rest%%[!0-9]*}
+for number in "$kernel_major" "$kernel_minor"; do
+    case $number in ''|*[!0-9]*) die 'Unparseable Linux kernel major/minor';; esac
+    [ "${#number}" -le 4 ] || die 'Unparseable Linux kernel major/minor'
+done
+kernel_suffix=${kernel_rest#"$kernel_minor"}
+case $kernel_suffix in ''|.[0-9]*|-?*|+?*) ;; *) die 'Unparseable Linux kernel release suffix';; esac
+if [ "$kernel_major" -lt 5 ] || { [ "$kernel_major" -eq 5 ] && [ "$kernel_minor" -lt 3 ]; }; then
+    die "Linux kernel >= 5.3 is required for pidfd APIs (found: $kernel)"
+fi
+# This is an API prerequisite, not evidence that Linux 5.3 was runtime-tested.
+# Seccomp/sandbox policy may still deny required APIs on a newer kernel.
 uid=$(id -u)
 # Reject symlinks in every component, foreign owners and writable non-sticky ancestors.
 # No privilege boundary against a malicious process running as this same user is claimed.
@@ -87,14 +114,22 @@ stage=
 locked=no
 cleanup_stage() {
     if [ -n "$stage" ] && [ -d "$stage" ] && [ ! -L "$stage" ]; then
+        if [ -d "$stage/journal" ] && [ ! -L "$stage/journal" ]; then
+            rm -f "$stage/journal/RECORD" "$stage/journal/SHA256"
+            rmdir "$stage/journal" 2>/dev/null || :
+        fi
         for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION MANIFEST SHA256SUMS next; do rm -f "$stage/$f"; done
         rmdir "$stage" 2>/dev/null || :
     fi
 }
 cleanup() {
+    if [ "$locked" = yes ] && [ -d "$root/.transaction" ]; then
+        # A failed recovery leaves the validated journal for the next invocation.
+        # Run in a subshell so a persistent I/O error cannot recurse through traps.
+        ( trap - 0 HUP INT TERM; set -e; recover_transaction ) || echo "$NAME installer: recovery pending; retry after fixing the I/O error" >&2
+    fi
     cleanup_stage
-    if [ "$locked" = yes ]; then rmdir "$root/.lock" 2>/dev/null || :; fi
-    if [ "$existing" = no ] && [ ! -e "$root/current" ] && [ ! -L "$root/current" ]; then rmdir "$root" 2>/dev/null || :; fi
+    if [ "$locked" = yes ]; then exec 9>&-; fi
 }
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
@@ -108,6 +143,7 @@ verify_generation() {
     gen=$root/$1
     [ -d "$gen" ] && [ ! -L "$gen" ] || die 'Invalid owned version directory'
     [ "$(stat -c %u "$gen")" = "$uid" ] || die 'Foreign owned version directory'
+    [ "$(stat -c %a "$gen")" = 700 ] || die 'Owned version directory must be private'
     count=0
     for file in "$gen"/* "$gen"/.[!.]* "$gen"/..?*; do
         [ -e "$file" ] || [ -L "$file" ] || continue
@@ -118,11 +154,12 @@ verify_generation() {
         count=$((count + 1))
     done
     [ "$count" -eq 5 ] || die 'Incomplete owned version'
+    [ "$(stat -c %s "$gen/MANIFEST")" -le 1024 ] && [ "$(stat -c %s "$gen/VERSION")" -le 65 ] || die 'Oversized ownership record'
     expected_version=${1#v}
     [ "$(cat "$gen/VERSION")" = "$expected_version" ] || die 'Modified version record'
     # Fixed ordered manifest: never source, eval, or execute manifest content.
-    { for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION; do printf '%s  %s\n' "$(digest "$gen/$f")" "$f"; done; } > "$stage/MANIFEST"
-    cmp -s "$stage/MANIFEST" "$gen/MANIFEST" || die 'Modified owned files; refusing operation'
+    actual_manifest=$(make_manifest "$gen") || die 'Cannot hash owned files'
+    [ "$actual_manifest" = "$(cat "$gen/MANIFEST")" ] || die 'Modified owned files; refusing operation'
 }
 remove_generation() {
     for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION MANIFEST; do rm "$root/$1/$f"; done
@@ -135,70 +172,224 @@ verify_aliases() {
         [ "$(readlink "$path")" = "../share/$NAME/current/$NAME" ] || die "Foreign executable symlink: $path"
     done
 }
+private_file() {
+    [ -f "$1" ] && [ ! -L "$1" ] || die 'Invalid transaction file type'
+    [ "$(stat -c %u "$1")" = "$uid" ] && [ "$(stat -c %h "$1")" = 1 ] && [ "$(stat -c %a "$1")" = 600 ] || die 'Unsafe transaction file ownership, links or mode'
+    [ "$(stat -c %s "$1")" -le "$2" ] || die 'Oversized transaction record'
+}
+valid_generation_name() { [ "$1" = - ] || { case $1 in v*) valid_version "${1#v}";; *) return 1;; esac; }; }
+validate_journal() {
+    journal=$1
+    [ -d "$journal" ] && [ ! -L "$journal" ] && [ "$(stat -c %u "$journal")" = "$uid" ] && [ "$(stat -c %a "$journal")" = 700 ] || die 'Unsafe transaction directory'
+    entries=0
+    for item in "$journal"/* "$journal"/.[!.]* "$journal"/..?*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        case ${item##*/} in RECORD|SHA256) ;; *) die 'Foreign transaction entry';; esac
+        entries=$((entries + 1))
+    done
+    [ "$entries" = 2 ] || die 'Incomplete transaction record'
+    private_file "$journal/RECORD" 1024
+    private_file "$journal/SHA256" 65
+    [ "$(digest "$journal/RECORD")" = "$(cat "$journal/SHA256")" ] || die 'Transaction checksum mismatch'
+    exec 8< "$journal/RECORD"
+    IFS= read -r j_format <&8 && IFS= read -r j_operation <&8 &&
+    IFS= read -r j_current <&8 && IFS= read -r j_previous <&8 &&
+    IFS= read -r j_newcurrent <&8 && IFS= read -r j_newprevious <&8 &&
+    IFS= read -r j_currenthash <&8 && IFS= read -r j_previoushash <&8 &&
+    IFS= read -r j_newhash <&8 && IFS= read -r j_stage <&8 &&
+    IFS= read -r j_end <&8 || die 'Truncated transaction record'
+    if IFS= read -r extra <&8; then die 'Extra transaction fields'; fi
+    exec 8<&-
+    [ "$j_format" = "$NAME-transaction-1" ] && [ "$j_end" = end ] || die 'Invalid transaction format'
+    for value in "$j_current" "$j_previous" "$j_newcurrent" "$j_newprevious"; do valid_generation_name "$value" || die 'Invalid transaction version'; done
+    [ "$j_newcurrent" != - ] || die 'Missing transaction destination'
+    case $j_stage in .stage.????????) case ${j_stage#.stage.} in *[!A-Za-z0-9]*) die 'Invalid transaction stage';; esac;; *) die 'Invalid transaction stage';; esac
+    case $j_operation in
+        install) [ "$j_current:$j_previous:$j_newprevious" = '-:-:-' ] || die 'Invalid install transaction';;
+        update) [ "$j_current" != - ] && [ "$j_newprevious" = "$j_current" ] && [ "$j_newcurrent" != "$j_current" ] && [ "$j_newcurrent" != "$j_previous" ] || die 'Invalid update transaction';;
+        rollback) [ "$j_current" != - ] && [ "$j_previous" != - ] && [ "$j_newcurrent:$j_newprevious" = "$j_previous:$j_current" ] || die 'Invalid rollback transaction';;
+        *) die 'Unknown transaction operation';;
+    esac
+    [ "$j_current" = - ] || [ "$j_current" != "$j_previous" ] || die 'Duplicate transaction origins'
+    for kind in current previous new; do
+        case $kind in current) ref=$j_current; checksum=$j_currenthash;; previous) ref=$j_previous; checksum=$j_previoushash;; new) ref=$j_newcurrent; checksum=$j_newhash;; esac
+        if [ "$ref" = - ]; then [ "$checksum" = - ] || die 'Unexpected transaction digest'
+        else
+            verify_generation "$ref"
+            [ "$(digest "$root/$ref/MANIFEST")" = "$checksum" ] || die 'Transaction generation digest mismatch'
+        fi
+    done
+}
+check_recovery_paths() {
+    for which in current previous; do
+        if [ -e "$root/$which" ] || [ -L "$root/$which" ]; then
+            value=$(pointer "$which")
+            case $value in "$j_current"|"$j_previous"|"$j_newcurrent"|"$j_newprevious") ;; *) die 'Foreign transaction pointer';; esac
+        fi
+    done
+    for alias in "$NAME" "$LEGACY"; do
+        path=$prefix/bin/$alias
+        if [ -e "$path" ] || [ -L "$path" ]; then
+            [ -L "$path" ] && [ "$(readlink "$path")" = "../share/$NAME/current/$NAME" ] || die 'Foreign transaction executable'
+        elif [ "$j_operation" != install ]; then die 'Missing transaction executable'; fi
+    done
+    abandoned=$root/$j_stage
+    if [ "$abandoned" != "$stage" ] && { [ -e "$abandoned" ] || [ -L "$abandoned" ]; }; then
+        [ -d "$abandoned" ] && [ ! -L "$abandoned" ] && [ "$(stat -c %u "$abandoned")" = "$uid" ] && [ "$(stat -c %a "$abandoned")" = 700 ] || die 'Unsafe abandoned transaction stage'
+        for item in "$abandoned"/* "$abandoned"/.[!.]* "$abandoned"/..?*; do
+            [ -e "$item" ] || [ -L "$item" ] || continue
+            [ "${item##*/}" = next ] && [ -L "$item" ] || die 'Foreign abandoned stage contents'
+            value=$(readlink "$item"); valid_generation_name "$value" || die 'Invalid abandoned pointer'
+        done
+    fi
+}
+switch_pointer() {
+    if [ -L "$stage/next" ]; then
+        value=$(readlink "$stage/next"); valid_generation_name "$value" && [ "$value" != - ] || die 'Invalid staged pointer'
+        rm "$stage/next" || return 1
+    fi
+    ln -s "$2" "$stage/next" || return 1
+    # GNU/Linux mv -T replaces the link itself, never follows a directory symlink.
+    mv -Tf "$stage/next" "$root/$1"
+}
+archive_journal() {
+    # Atomic journal retirement is the commit point. Retain verified generations
+    # and small audit journals until uninstall: no destructive GC can break undo.
+    destination=$root/.history.${stage##*.}
+    [ ! -e "$destination" ] && [ ! -L "$destination" ] || die 'Transaction history collision'
+    mv -T "$root/.transaction" "$destination"
+}
+recover_transaction() {
+    validate_journal "$root/.transaction"
+    check_recovery_paths
+    for which in current previous; do
+        case $which in current) restore=$j_current;; previous) restore=$j_previous;; esac
+        if [ "$restore" = - ]; then
+            if [ -L "$root/$which" ]; then rm "$root/$which" || return 1; fi
+        else switch_pointer "$which" "$restore" || return 1; fi
+    done
+    if [ "$j_operation" = install ]; then
+        for alias in "$NAME" "$LEGACY"; do if [ -L "$prefix/bin/$alias" ]; then rm "$prefix/bin/$alias" || return 1; fi; done
+    fi
+    abandoned=$root/$j_stage
+    if [ "$abandoned" != "$stage" ] && { [ -e "$abandoned" ] || [ -L "$abandoned" ]; }; then
+        if [ -L "$abandoned/next" ]; then rm "$abandoned/next" || return 1; fi
+        rmdir "$abandoned" || return 1
+    fi
+    archive_journal || return 1
+    echo "$NAME installer: restored prior installation after interrupted transaction" >&2
+}
+begin_transaction() {
+    mkdir "$stage/journal"
+    oldhash=-; prevhash=-
+    if [ -n "$current" ]; then oldhash=$(digest "$root/$current/MANIFEST"); fi
+    if [ -n "$previous" ]; then prevhash=$(digest "$root/$previous/MANIFEST"); fi
+    printf '%s\n' "$NAME-transaction-1" "$mode" "${current:--}" "${previous:--}" "$newcurrent" "${newprevious:--}" "$oldhash" "$prevhash" "$(digest "$root/$newcurrent/MANIFEST")" "${stage##*/}" end > "$stage/journal/RECORD"
+    digest "$stage/journal/RECORD" > "$stage/journal/SHA256"
+    mv -T "$stage/journal" "$root/.transaction"
+}
+clean_abandoned_scratch() {
+    scratch=$1
+    for item in "$scratch"/* "$scratch"/.[!.]* "$scratch"/..?*; do
+        [ -e "$item" ] || [ -L "$item" ] || continue
+        [ "${item##*/}" = next ] && [ -L "$item" ] || return 1
+        scratch_target=$(readlink "$item")
+        valid_generation_name "$scratch_target" && [ "$scratch_target" != - ] || return 1
+        verify_generation "$scratch_target"
+    done
+    if [ -L "$scratch/next" ]; then rm "$scratch/next" || return 1; fi
+    rmdir "$scratch"
+}
 existing=no
 if [ -e "$root" ]; then
     [ "$(stat -c %u "$root")" = "$uid" ] && [ "$(stat -c %a "$root")" = 700 ] || die 'Install state must be private and user-owned'
-    existing=yes
-fi
-if [ "$existing" = no ]; then
-    [ "$mode" = install ] || die 'No owned installation found'
-    for alias in "$NAME" "$LEGACY"; do
-        [ ! -e "$prefix/bin/$alias" ] && [ ! -L "$prefix/bin/$alias" ] || die 'Refusing to overwrite foreign executable'
-    done
-else
-    [ "$mode" != install ] || die 'Already installed; use --update explicitly'
-    verify_aliases
 fi
 if [ "$dry" = yes ]; then
+    if [ -e "$root/.transaction" ] || [ -L "$root/.transaction" ]; then
+        validate_journal "$root/.transaction"; check_recovery_paths
+        echo 'Dry run: interrupted transaction requires recovery; no state was changed.'
+    fi
     echo "Dry run: $mode $NAME $version for linux-x86_64 in $prefix"
     echo "Fixed release URL: $url/$asset"
     echo 'Unsigned SHA256SUMS verifies integrity, not signer authenticity.'
     exit 0
 fi
-if [ "$mode" = install ] || [ "$mode" = update ]; then
-    if [ -z "$artifact_dir" ]; then command -v curl >/dev/null 2>&1 || die 'Missing dependency: curl'; fi
-fi
+if [ ! -e "$root" ]; then [ "$mode" = install ] || die 'No owned installation found'; fi
 mkdir -p "$prefix/bin" "$prefix/share"
-if [ "$existing" = no ]; then mkdir "$root"; fi
-mkdir "$root/.lock" || die 'Installation locked; inspect stale lock before retrying'
+if [ ! -e "$root" ]; then mkdir "$root"; fi
+if [ -e "$root/.lock" ] || [ -L "$root/.lock" ]; then private_file "$root/.lock" 0; fi
+# Kernel-owned lock lifetime survives no process: SIGKILL needs no stale-PID guess.
+exec 9>> "$root/.lock"
+flock -n 9 || die 'Installation locked by another process'
 locked=yes
 stage=$(mktemp -d "$root/.stage.XXXXXXXX")
+if [ -e "$root/.transaction" ] || [ -L "$root/.transaction" ]; then
+    recover_transaction
+    cleanup_stage
+    stage=$(mktemp -d "$root/.stage.XXXXXXXX")
+fi
 current=
 previous=
-if [ "$existing" = yes ]; then
+if [ -e "$root/current" ] || [ -L "$root/current" ]; then
+    existing=yes
     current=$(pointer current)
     verify_generation "$current"
     if [ -e "$root/previous" ] || [ -L "$root/previous" ]; then previous=$(pointer previous); verify_generation "$previous"; fi
     [ "$current" != "$previous" ] || die 'Duplicate version pointers'
-    for entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        case ${entry##*/} in current|previous|.lock|"${stage##*/}"|"$current"|"$previous") ;; *) die "Foreign installation entry: $entry";; esac
-    done
 fi
-switch_pointer() {
-    ln -s "$2" "$stage/next"
-    # GNU/Linux mv -T replaces the link itself, never follows a directory symlink.
-    mv -Tf "$stage/next" "$root/$1"
-}
+for entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    case ${entry##*/} in
+        current|previous|.lock|"${stage##*/}") ;;
+        v*) valid_generation_name "${entry##*/}" || die 'Foreign generation name'; verify_generation "${entry##*/}";;
+        .history.????????) validate_journal "$entry";;
+        .stage.????????)
+            # A pre-journal SIGKILL may leave incomplete downloads. Never delete
+            # unverified abandoned material; an empty scratch directory is safe.
+            [ -d "$entry" ] && [ ! -L "$entry" ] && [ "$(stat -c %u "$entry")" = "$uid" ] && [ "$(stat -c %a "$entry")" = 700 ] || die 'Unsafe abandoned stage'
+            if ! clean_abandoned_scratch "$entry"; then
+                [ "$mode" != uninstall ] || die 'Unverified abandoned stage; inspect it before uninstalling'
+                echo "$NAME installer: preserved unverified abandoned stage: $entry" >&2
+            fi;;
+        *) die "Foreign installation entry: $entry";;
+    esac
+done
+if [ "$existing" = yes ]; then
+    [ "$mode" != install ] || die 'Already installed; use --update explicitly'
+    verify_aliases
+else
+    [ "$mode" = install ] || die 'No owned installation found'
+    [ ! -e "$root/previous" ] && [ ! -L "$root/previous" ] || die 'Unexpected previous pointer'
+    for alias in "$NAME" "$LEGACY"; do [ ! -e "$prefix/bin/$alias" ] && [ ! -L "$prefix/bin/$alias" ] || die 'Refusing to overwrite foreign executable'; done
+fi
 case $mode in
     uninstall)
         verify_aliases
         for alias in "$NAME" "$LEGACY"; do rm "$prefix/bin/$alias"; done
         rm "$root/current"
-        remove_generation "$current"
-        if [ -n "$previous" ]; then rm "$root/previous"; remove_generation "$previous"; fi
-        cleanup; stage=; locked=no
+        if [ -n "$previous" ]; then rm "$root/previous"; fi
+        for entry in "$root"/.history.????????; do
+            [ -d "$entry" ] || continue
+            rm "$entry/RECORD" "$entry/SHA256"; rmdir "$entry"
+        done
+        for entry in "$root"/v*; do [ ! -d "$entry" ] || remove_generation "${entry##*/}"; done
+        cleanup_stage; stage=
+        rm "$root/.lock"
         rmdir "$root"
         echo "Uninstalled owned $NAME files; runtime and browser data untouched."
         exit 0;;
     rollback)
         [ -n "$previous" ] || die 'No previous owned version available'
+        newcurrent=$previous; newprevious=$current
+        begin_transaction
         switch_pointer current "$previous"
         switch_pointer previous "$current"
+        archive_journal
         echo "Rolled back to ${previous#v}"
         exit 0;;
 esac
-[ ! -e "$root/v$version" ] && [ ! -L "$root/v$version" ] || die 'Version already retained; use --rollback or choose a new version'
+[ "v$version" != "$current" ] && [ "v$version" != "$previous" ] || die 'Version already retained; use --rollback or choose a new version'
+if [ -z "$artifact_dir" ]; then command -v curl >/dev/null 2>&1 || die 'Missing dependency: curl'; fi
 fetch() {
     if [ -n "$artifact_dir" ]; then
         source=$artifact_dir/$1
@@ -232,17 +423,21 @@ verify_download "$asset.LICENSE" LICENSE
 verify_download "$asset.THIRD_PARTY_NOTICES" THIRD_PARTY_NOTICES
 chmod 755 "$stage/$NAME"
 printf '%s\n' "$version" > "$stage/VERSION"
-for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION; do printf '%s  %s\n' "$(digest "$stage/$f")" "$f"; done > "$stage/MANIFEST"
+make_manifest "$stage" > "$stage/MANIFEST"
 rm "$stage/SHA256SUMS"
-# Remove only the verified oldest retained version; never arbitrary prefix files.
-if [ -n "$previous" ]; then rm "$root/previous"; remove_generation "$previous"; fi
-mv "$stage" "$root/v$version"
+if [ -e "$root/v$version" ]; then
+    cmp -s "$stage/MANIFEST" "$root/v$version/MANIFEST" || die 'Retained version differs from release assets'
+    cleanup_stage
+else mv "$stage" "$root/v$version"; fi
 stage=$(mktemp -d "$root/.stage.XXXXXXXX")
+newcurrent=v$version; newprevious=$current
+begin_transaction
 if [ -n "$current" ]; then switch_pointer previous "$current"; fi
 switch_pointer current "v$version"
 if [ "$existing" = no ]; then
     for alias in "$NAME" "$LEGACY"; do ln -s "../share/$NAME/current/$NAME" "$prefix/bin/$alias"; done
 fi
+archive_journal
 echo "Installed $NAME $version in $prefix/bin (legacy alias: $LEGACY)."
 echo 'Unsigned SHA256SUMS verified integrity, not signer authenticity.'
 echo "Add $prefix/bin to PATH yourself if needed; no shell files were changed."

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tarfile
 
 
@@ -62,7 +63,7 @@ def relative_path(name):
     return path
 
 
-def validate_materials(materials, binary):
+def validate_materials(materials, binary, value):
     """Check the exporter's integrity map and its source/relink inventory.
 
     This is a structural gate, not a substitute for reviewing actual upstream
@@ -84,7 +85,7 @@ def validate_materials(materials, binary):
             raise ValueError(f'Special materials file refused: {path}')
     required = ['LICENSE', 'README.txt', 'inventory.json', 'SHA256SUMS',
                 'relink/relink.sh', 'relink/link.map', 'relink/link-trace.txt',
-                'source/application/LICENSE', 'source/application/flake.lock',
+                'source/application/LICENSE', 'source/application/flake.lock', 'source/application/release.json',
                 'source/nixpkgs.tar.gz', 'build/application-derivation.json']
     for name in required:
         if name not in files or files[name].stat().st_size == 0:
@@ -108,6 +109,11 @@ def validate_materials(materials, binary):
     for name, checksum in manifest.items():
         if digest(files[name]) != checksum:
             raise ValueError(f'Materials checksum mismatch: {name}')
+    if config(materials / 'source/application/release.json') != value:
+        raise ValueError('Materials application release.json does not match current release config')
+    approved_license = (ROOT / 'LICENSE').read_bytes()
+    if any(files[name].read_bytes() != approved_license for name in ('LICENSE', 'source/application/LICENSE')):
+        raise ValueError('Materials LICENSE does not match the approved root MIT LICENSE')
     exported_binaries = [files[name] for name in ('bin/seshpeek', 'bin/bsess') if name in files]
     if not exported_binaries or any(digest(path) != digest(binary) for path in exported_binaries):
         raise ValueError('Release binary does not match the P3 materials binary')
@@ -115,10 +121,33 @@ def validate_materials(materials, binary):
     if not isinstance(inventory, list) or not inventory:
         raise ValueError('Empty P3 component inventory')
     notices = []
+    components = {component['derivation']: component for component in inventory}
+    if len(components) != len(inventory):
+        raise ValueError('Duplicate component derivation')
+    header_evidence = {line.strip() for line in (materials / 'relink/header-dependencies.txt').read_text().splitlines()} if 'relink/header-dependencies.txt' in files else set()
+    link_evidence = {line.strip() for line in files['relink/link-trace.txt'].read_text().splitlines()}
     for component in inventory:
-        for key in ('name', 'derivation', 'link_inputs', 'sources', 'materials'):
+        for key in ('name', 'derivation', 'sources', 'materials'):
             if not component.get(key):
                 raise ValueError(f'Incomplete P3 component inventory: {key}')
+        if not isinstance(component.get('link_inputs'), list):
+            raise ValueError('Missing component linker input list')
+        kind = component.get('kind')
+        if kind == 'linked':
+            if not component['link_inputs'] or not set(component['link_inputs']).issubset(link_evidence):
+                raise ValueError('Linked component lacks actual linker-trace evidence')
+        elif kind == 'header':
+            if component['link_inputs'] or not component.get('compile_inputs') or not set(component['compile_inputs']).issubset(header_evidence):
+                raise ValueError('Header-only component lacks compile-dependency evidence')
+        elif kind == 'linker-support':
+            support = component.get('supporting_dependency_of', [])
+            if (component['link_inputs'] or component.get('supporting_linker_or_conservative_dependency') is not True
+                    or not support or any(ref not in components for ref in support)
+                    or not any(components[ref].get('supporting_tool_inputs') for ref in support)
+                    or 'relink/tools/ld' not in files):
+                raise ValueError('Supporting component lacks explicit supporting-linker evidence')
+        else:
+            raise ValueError('Unknown component inventory kind')
         for source in component['materials']:
             if not isinstance(source, str) or not source.startswith('/nix/store/'):
                 raise ValueError('Invalid source inventory reference')
@@ -144,7 +173,10 @@ def validate_materials(materials, binary):
                 raise ValueError(f'Missing inventoried notice: {notice}')
             notices.append((component['name'], notice, path))
     # SQLite's public-domain dedication may be retained only in supplied source.
-    text = ('Third-party materials accompany this release in the -materials.tar.gz asset.\n'
+    materials_asset = f"{value['name']}-{value['version']}-linux-x86_64-materials.tar.gz"
+    materials_url = f"https://github.com/{value['repository']}/releases/download/v{value['version']}/{materials_asset}"
+    text = (f'Third-party source, notices, build and relink materials: {materials_asset}\n'
+            f'Fixed release URL: {materials_url}\n'
             'Consult inventory.json, source/, notices/, build/ and relink/ there.\n'
             'Supporting materials are not runtime dependencies. This summary does not replace upstream terms.\n'
             'You may modify LGPL libraries and relink, including reverse engineering to debug such modifications.\n')
@@ -197,7 +229,16 @@ def main():
             raise ValueError('Output path already exists')
         if args.output.resolve().is_relative_to(args.materials.resolve()):
             raise ValueError('Release output must not be inside the materials directory')
-        notices = validate_materials(args.materials, args.binary)
+        notices = validate_materials(args.materials, args.binary, value)
+        # This is execution of the explicitly supplied, trusted build product,
+        # not an execution boundary for untrusted binaries. No browser arguments.
+        try:
+            result = subprocess.run([str(args.binary.resolve()), '--version'],
+                                    capture_output=True, text=True, timeout=5, check=False)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError('Release binary --version timed out') from error
+        if result.returncode != 0 or result.stdout != f"{value['name']} {value['version']}\n" or result.stderr:
+            raise ValueError('Release binary --version does not match canonical name and fixed version')
         args.output.mkdir(parents=True, exist_ok=False)
         stem = f"{value['name']}-{value['version']}-linux-x86_64"
         executable = args.output / stem
@@ -211,7 +252,9 @@ def main():
         (args.output / 'README.txt').write_text(
             f"{value['name']} {value['version']}: linux-x86_64 only.\n"
             'Executable assets are not archives. Run: sh install.sh --artifact-dir /absolute/path/to/assets\n'
-            'Bootstrap: POSIX sh, Linux core utilities, sha256sum or shasum; curl with HTTPS for remote download.\n'
+            'Bootstrap: POSIX sh, Linux core utilities, flock, sha256sum or shasum; curl with HTTPS for remote download.\n'
+            'Verified older generations and small transaction histories are retained until owned-files-only uninstall.\n'
+            'Linux kernel >= 5.3 is an API prerequisite (pidfd), not proof of runtime compatibility; sandbox policy may deny APIs.\n'
             'No Python runtime is required. Inspect install.sh before running.\n'
             'Checksums are unsigned integrity checks, not proof of signer authenticity.\n'
             'Keep the materials asset with the binary when redistributing; review LICENSE and all third-party terms.\n')

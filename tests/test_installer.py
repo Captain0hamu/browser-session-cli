@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -59,7 +60,10 @@ class InstallerTests(unittest.TestCase):
     def assert_no_stage(self):
         root = self.prefix / 'share/seshpeek'
         self.assertFalse(list(root.glob('.stage.*')))
-        self.assertFalse((root / '.lock').exists())
+        lock = root / '.lock'
+        if lock.exists():
+            self.assertTrue(lock.is_file())
+            self.assertEqual(lock.stat().st_size, 0)
 
     def test_install_update_rollback_uninstall(self):
         self.run_install()
@@ -75,7 +79,9 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.executable(), 'seshpeek 0.3.1')
         self.assets_for('0.3.2')
         self.run_install('--update', '--version', '0.3.2')
-        self.assertFalse((self.prefix / 'share/seshpeek/v0.3.0').exists())
+        # Older verified generations stay retained until uninstall so journal
+        # undo never depends on destructive, partially completed garbage collection.
+        self.assertTrue((self.prefix / 'share/seshpeek/v0.3.0').exists())
         unrelated = self.prefix / 'bin/unrelated'
         unrelated.write_text('keep me')
         config = self.base / '.config/bsess/settings'
@@ -186,10 +192,48 @@ class InstallerTests(unittest.TestCase):
 
     def test_unsupported_architecture(self):
         stub = self.tools / 'uname'
-        stub.write_text('#!/bin/sh\ncase "$1" in -s) echo Linux;; *) echo aarch64;; esac\n')
+        stub.write_text('#!/bin/sh\ncase "$1" in -s) echo Linux;; -r) echo 6.18.60;; *) echo aarch64;; esac\n')
         stub.chmod(0o755)
         self.assertIn('Unsupported target', self.run_install(ok=False).stderr)
         self.assertFalse(self.prefix.exists())
+
+    def fake_kernel(self, version):
+        stub = self.tools / 'uname'
+        stub.write_text('#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; -r) printf "%s\\n" '
+                        + shlex.quote(version) + ';; *) exit 2;; esac\n')
+        stub.chmod(0o755)
+
+    def forbid_network(self):
+        marker = self.base / 'unexpected-network'
+        curl = self.tools / 'curl'
+        curl.write_text('#!/bin/sh\nprintf unexpected > ' + shlex.quote(str(marker)) + '\nexit 77\n')
+        curl.chmod(0o755)
+        return marker
+
+    def test_old_kernel_rejected_before_files_or_network(self):
+        marker = self.forbid_network()
+        for release in ('4.19.99', '5.2.99-custom', '3.17', '5.0.0'):
+            with self.subTest(release=release):
+                self.fake_kernel(release)
+                self.assertIn('kernel >= 5.3', self.run_install(local=False, ok=False).stderr)
+                self.assertFalse(self.prefix.exists())
+                self.assertFalse(marker.exists())
+
+    def test_unparseable_kernel_rejected_before_files_or_network(self):
+        marker = self.forbid_network()
+        for release in ('unknown', '5.x-custom', 'five.3', '5.3junk', '5.3.', '5.3-', '6.18\ncustom', '9' * 129 + '.1'):
+            with self.subTest(release=release):
+                self.fake_kernel(release)
+                self.assertIn('Unparseable Linux kernel', self.run_install(local=False, ok=False).stderr)
+                self.assertFalse(self.prefix.exists())
+                self.assertFalse(marker.exists())
+
+    def test_kernel_api_floor_and_newer_suffixes(self):
+        for release in ('5.3', '5.3.0-custom', '6.18.60', '6.18.60+nixos', '7.0-rc1'):
+            with self.subTest(release=release):
+                self.fake_kernel(release)
+                self.run_install('--dry-run', local=False)
+                self.assertFalse(self.prefix.exists())
 
     def test_bad_versions_and_arguments(self):
         for value in ('latest', '../0.3.0', '1.2', '1.2.3.4', '1.2;touch bad', '1..2'):
@@ -233,7 +277,7 @@ shutil.copyfile(pathlib.Path(os.environ['ASSETS']) / name, args[args.index('--ou
             self.assertTrue(args[-1].startswith('https://github.com/Captain0hamu/seshpeek/releases/download/v0.3.0/'))
 
     def restricted_tools(self, omitted=()):
-        for command in ('uname', 'id', 'stat', 'dirname', 'mkdir', 'rmdir', 'mktemp', 'mv', 'cp', 'chmod', 'ln', 'readlink', 'rm', 'cmp', 'cat', 'sha256sum', 'shasum'):
+        for command in ('uname', 'id', 'stat', 'dirname', 'mkdir', 'rmdir', 'mktemp', 'mv', 'cp', 'chmod', 'ln', 'readlink', 'rm', 'cmp', 'cat', 'flock', 'sha256sum', 'shasum'):
             location = shutil.which(command)
             if location and command not in omitted:
                 (self.tools / command).symlink_to(location)
@@ -253,12 +297,200 @@ shutil.copyfile(pathlib.Path(os.environ['ASSETS']) / name, args[args.index('--ou
     def test_missing_download_dependency(self):
         self.restricted_tools()
         self.assertIn('Missing dependency: curl', self.run_install(ok=False, local=False).stderr)
-        self.assertFalse(self.prefix.exists())
+        self.assertFalse((self.prefix / 'bin/seshpeek').exists())
 
     def test_no_previous_rollback(self):
         self.run_install()
         self.assertIn('No previous', self.run_install('--rollback', ok=False).stderr)
         self.assert_no_stage()
+
+    def fault_wrappers(self):
+        # Wrappers are test-only PATH tools. Production has no fault-injection
+        # environment variables, command flags or download bypasses.
+        for command in ('ln', 'mv'):
+            real = shutil.which(command)
+            stub = self.tools / command
+            helper = self.tools / (command + '-fault.py')
+            helper.write_text(f'#!{sys.executable}\nREAL={real!r}\nCOMMAND={command!r}\n' + '''import os, pathlib, signal, subprocess, sys
+args = sys.argv[1:]
+destination = pathlib.Path(args[-1]).name
+relevant = ((COMMAND == 'mv' and destination in ('current', 'previous')) or
+            (COMMAND == 'ln' and (destination == 'next' or destination in ('seshpeek', 'bsess'))))
+if os.environ.get('FAULT_SCOPE') == 'generation':
+    relevant = COMMAND == 'mv' and destination.startswith('v')
+active = os.environ.get('FAULT_NUMBER') and relevant
+if active:
+    counter = pathlib.Path(os.environ['FAULT_COUNTER'])
+    number = int(counter.read_text()) + 1 if counter.exists() else 1
+    counter.write_text(str(number))
+    fire = number == int(os.environ['FAULT_NUMBER']) or (os.environ['FAULT_ACTION'] == 'persistent' and number >= int(os.environ['FAULT_NUMBER']))
+else: fire = False
+if fire and os.environ['FAULT_ACTION'] in ('fail', 'persistent'): sys.exit(73)
+result = subprocess.run([REAL] + args)
+if fire and result.returncode == 0:
+    os.kill(os.getppid(), signal.SIGTERM if os.environ['FAULT_ACTION'] == 'term' else signal.SIGKILL)
+sys.exit(result.returncode)
+''')
+            stub.write_text('#!/bin/sh\n' + f'if [ -z "${{FAULT_NUMBER:-}}" ]; then exec {shlex.quote(real)} "$@"; fi\n'
+                            + f'exec {shlex.quote(sys.executable)} {shlex.quote(str(helper))} "$@"\n')
+            stub.chmod(0o755)
+
+    def prepare_fault_case(self, operation, number):
+        self.prefix = self.base / f'{operation}-{number}'
+        self.assets_for('0.3.0')
+        if operation != 'install':
+            self.run_install()
+            self.assets_for('0.3.1')
+            self.run_install('--update', '--version', '0.3.1')
+        if operation == 'update':
+            self.assets_for('0.3.2')
+            return ('--update', '--version', '0.3.2')
+        if operation == 'rollback':
+            return ('--rollback',)
+        return ()
+
+    def exercise_faults(self, action):
+        self.fault_wrappers()
+        for operation in ('install', 'update', 'rollback'):
+            for number in range(1, 5):
+                with self.subTest(operation=operation, pointer_operation=number, action=action):
+                    args = self.prepare_fault_case(operation, number)
+                    counter = self.base / 'fault-counter'
+                    counter.unlink(missing_ok=True)
+                    self.env.update(FAULT_NUMBER=str(number), FAULT_COUNTER=str(counter), FAULT_ACTION=action)
+                    self.run_install(*args, ok=False)
+                    del self.env['FAULT_NUMBER']
+                    if operation != 'install' and action != 'kill':
+                        self.assertEqual(self.executable(), 'seshpeek 0.3.1')
+                    root = self.prefix / 'share/seshpeek'
+                    if action == 'kill':
+                        self.assertTrue((root / '.transaction').is_dir())
+                        before = {str(p.relative_to(root)): (p.lstat().st_mode, p.lstat().st_size, os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None)
+                                  for p in root.rglob('*')}
+                        self.run_install(*args, '--dry-run')
+                        after = {str(p.relative_to(root)): (p.lstat().st_mode, p.lstat().st_size, os.readlink(p) if p.is_symlink() else p.read_bytes() if p.is_file() else None)
+                                 for p in root.rglob('*')}
+                        self.assertEqual(before, after)
+                    self.run_install(*args)
+                    self.assertFalse((root / '.transaction').exists())
+                    self.assertEqual(self.executable(), 'seshpeek ' + {'install': '0.3.0', 'update': '0.3.2', 'rollback': '0.3.0'}[operation])
+                    if operation != 'install':
+                        self.run_install('--rollback')
+                        self.assertEqual(self.executable(), 'seshpeek 0.3.1')
+                    self.assert_no_stage()
+                    self.run_install('--uninstall')
+
+    def test_pointer_failures_restore_and_retry(self):
+        self.exercise_faults('fail')
+
+    def test_pointer_sigterm_restores_and_retries(self):
+        self.exercise_faults('term')
+
+    def test_pointer_sigkill_recovers_on_next_call(self):
+        self.exercise_faults('kill')
+
+    def test_persistent_pointer_io_failure_keeps_recovery_journal(self):
+        self.fault_wrappers()
+        args = self.prepare_fault_case('update', 99)
+        self.env.update(FAULT_NUMBER='4', FAULT_COUNTER=str(self.base / 'fault-counter'), FAULT_ACTION='persistent')
+        self.run_install(*args, ok=False)
+        self.assertTrue((self.prefix / 'share/seshpeek/.transaction').is_dir())
+        self.assertEqual(self.executable(), 'seshpeek 0.3.1')
+        del self.env['FAULT_NUMBER']
+        self.run_install(*args)
+        self.assertEqual(self.executable(), 'seshpeek 0.3.2')
+        self.assert_no_stage()
+
+    def test_recovery_itself_survives_second_sigkill(self):
+        self.fault_wrappers()
+        args = self.prepare_fault_case('update', 99)
+        counter = self.base / 'fault-counter'
+        self.env.update(FAULT_NUMBER='4', FAULT_COUNTER=str(counter), FAULT_ACTION='kill')
+        self.run_install(*args, ok=False)
+        counter.unlink()
+        self.env['FAULT_NUMBER'] = '1'
+        self.run_install(*args, ok=False)
+        del self.env['FAULT_NUMBER']
+        self.run_install(*args)
+        self.assertEqual(self.executable(), 'seshpeek 0.3.2')
+        self.assert_no_stage()
+        self.run_install('--rollback')
+        self.assertEqual(self.executable(), 'seshpeek 0.3.1')
+
+    def test_generation_move_failure_or_signal_is_retryable(self):
+        self.fault_wrappers()
+        counter = self.base / 'fault-counter'
+        for operation in ('install', 'update'):
+            for action in ('fail', 'term', 'kill'):
+                with self.subTest(operation=operation, action=action):
+                    args = self.prepare_fault_case(operation, 'generation-' + action)
+                    counter.unlink(missing_ok=True)
+                    self.env.update(FAULT_NUMBER='1', FAULT_COUNTER=str(counter), FAULT_ACTION=action, FAULT_SCOPE='generation')
+                    self.run_install(*args, ok=False)
+                    del self.env['FAULT_NUMBER']
+                    if operation == 'update':
+                        self.assertEqual(self.executable(), 'seshpeek 0.3.1')
+                    self.run_install(*args)
+                    self.assertEqual(self.executable(), 'seshpeek ' + ('0.3.0' if operation == 'install' else '0.3.2'))
+                    self.assert_no_stage()
+                    self.run_install('--uninstall')
+                    del self.env['FAULT_SCOPE']
+
+    def interrupted_install(self):
+        self.fault_wrappers()
+        self.env.update(FAULT_NUMBER='2', FAULT_COUNTER=str(self.base / 'fault-counter'), FAULT_ACTION='kill')
+        self.run_install(ok=False)
+        del self.env['FAULT_NUMBER']
+        return self.prefix / 'share/seshpeek/.transaction'
+
+    def test_journal_tampering_fails_closed(self):
+        journal = self.interrupted_install()
+        record = journal / 'RECORD'
+        record.write_text(record.read_text().replace('v0.3.0', '../../foreign'))
+        # Even a recomputed checksum cannot grant arbitrary path authority.
+        (journal / 'SHA256').write_text(hashlib.sha256(record.read_bytes()).hexdigest() + '\n')
+        current = os.readlink(self.prefix / 'share/seshpeek/current')
+        self.assertIn('Invalid transaction version', self.run_install(ok=False).stderr)
+        self.assertEqual(os.readlink(self.prefix / 'share/seshpeek/current'), current)
+        self.assertTrue(journal.exists())
+
+    def test_journal_oversize_symlink_hardlink_refused(self):
+        journal = self.interrupted_install()
+        record = journal / 'RECORD'
+        original = record.read_bytes()
+        record.write_bytes(b'x' * 1025)
+        self.assertIn('Oversized', self.run_install(ok=False).stderr)
+        record.write_bytes(original)
+        target = self.base / 'journal-record'
+        record.rename(target)
+        record.symlink_to(target)
+        self.assertIn('file type', self.run_install(ok=False).stderr)
+        record.unlink()
+        os.link(target, record)
+        self.assertIn('ownership, links or mode', self.run_install(ok=False).stderr)
+        record.unlink()
+        record.write_bytes(original)
+        record.chmod(0o600)
+        self.run_install()
+
+    def test_interrupted_foreign_alias_never_deleted(self):
+        self.interrupted_install()
+        alias = self.prefix / 'bin/seshpeek'
+        alias.write_text('foreign file after interruption')
+        self.run_install(ok=False)
+        self.assertEqual(alias.read_text(), 'foreign file after interruption')
+
+    def test_unverified_abandoned_stage_is_preserved(self):
+        self.run_install()
+        abandoned = self.prefix / 'share/seshpeek/.stage.ABCDEFGH'
+        abandoned.mkdir(mode=0o700)
+        foreign = abandoned / 'user-file'
+        foreign.write_text('do not delete')
+        self.assets_for('0.3.1')
+        self.run_install('--update', '--version', '0.3.1')
+        self.run_install('--uninstall', ok=False)
+        self.assertEqual(foreign.read_text(), 'do not delete')
+        self.assertEqual(self.executable(), 'seshpeek 0.3.1')
 
 
 if __name__ == '__main__':
