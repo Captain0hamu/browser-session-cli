@@ -32,7 +32,9 @@
         buildInputs = libraries;
         cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
         postInstall = ''
+          # Preserve the TUI alias basename for native argv[0] dispatch.
           wrapProgram $out/bin/${release.name} \
+            --inherit-argv0 \
             --set-default BSESS_FIREFOX_BINARY ${pkgs.firefox}/bin/firefox \
             --set-default BSESS_GECKODRIVER_BINARY ${pkgs.geckodriver}/bin/geckodriver
         '';
@@ -68,7 +70,7 @@
       hasChrome = system == "x86_64-linux";
     in {
       packages = { default = package; ${release.legacy_name} = package;
-        ${release.name} = package; inherit portable;
+        ${release.name} = package; ${release.tui_name} = package; inherit portable;
         portable-linker = static.binutils-unwrapped;
       } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
         # Experimental cross candidate, not a verified release target.
@@ -79,6 +81,11 @@
           type = "app";
           program = "${package}/bin/${release.name}";
           meta.description = "Scoped native browser-session inspection";
+        };
+        ${release.tui_name} = {
+          type = "app";
+          program = "${package}/bin/${release.tui_name}";
+          meta.description = "Read-only scoped browser-session terminal interface";
         };
       } // pkgs.lib.optionalAttrs hasChrome {
         chrome-session = {
