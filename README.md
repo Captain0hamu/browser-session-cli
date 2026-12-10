@@ -38,7 +38,7 @@ Firefox / Google Chrome のタブや Cookie を調査し、認証や CSRF に関
 | 2. ソースからビルド | Linux x86_64 / aarch64、実験的 macOS | `seshpeek` / `seshui`（開発版）※ |
 | 3. Nix | Linux x86_64 / aarch64 | `seshpeek` / `seshui`（開発版）※ |
 
-※ TUI の動作確認は現時点で Linux x86_64。ARM / macOS での検証は進行中。
+※ TUI は Linux x86_64 / aarch64、macOS の Apple Silicon / Intel で疑似端末テストを確認済み。macOS の取得機能は Firefox の保存済みデータに限定。
 
 ### 1. 公開バイナリー — Linux x86_64
 
@@ -134,7 +134,7 @@ export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
 ```
 
-CLI は両 CPU でビルド、インストール、PATH からの実行と補完ファイルの配置を確認済み。TUI のネイティブ動作確認は進行中。
+CLI / TUI は両 CPU でビルド、インストール、PATH からの実行と補完ファイルの配置を確認済み。インストール後の TUI 疑似端末テストも各 21 件が成功。
 Mac 向けの配布バイナリーやインストーラーは提供されておらず、Linux 用インストーラーも使用できない。
 
 </details>
@@ -263,11 +263,11 @@ seshui --browser chrome --backend offline \
 | 環境 | CLI の検証範囲 | TUI |
 |---|---|---|
 | Linux / NixOS・Debian x86_64 | ビルド・テスト、Firefox / 実 Google Chrome による取得 | Linux x86_64 で確認済み※ |
-| Ubuntu 26・Fedora 45・Alpine 3.23 / x86_64・aarch64 | 各環境でビルド・14 スイート・Python テスト 226 件が成功 | ディストリビューション別・ARM は検証中 |
-| macOS / Apple Silicon・Intel | **実験的対応**。Firefox の保存済みデータのみ。4 スイート、インストール後のテスト 8 件が成功 | 検証中 |
+| Ubuntu 26・Fedora 45・Alpine 3.23 / x86_64・aarch64 | 全 6 構成でビルド・17 スイート成功 | 各構成で疑似端末テスト 21 件成功 |
+| macOS / Apple Silicon・Intel | **実験的対応**。Firefox の保存済みデータのみ。各 7 スイート、インストール後の offline テスト 8 件が成功 | 両 CPU でインストール後も疑似端末テスト 21 件成功 |
 | Windows | 未対応 | 未対応 |
 
-※ TUI は Linux x86_64 で CMake によるインストール後の疑似端末テスト 19 件、および Nix パッケージからの起動・操作を確認済み。CLI の表は TUI 追加前の検証結果で、0.4.0 全体の各 OS での確認は進行中。
+※ 最新の検証対象は `e438983`。Linux の [6 構成](https://github.com/Captain0hamu/seshpeek/actions/runs/48503132089)と [Release / Sanitizer](https://github.com/Captain0hamu/seshpeek/actions/runs/48503132176)、[macOS 両 CPU](https://github.com/Captain0hamu/seshpeek/actions/runs/48503132237)で成功。Linux x86_64 では static binary のインストール後も TUI 21 件、および Nix パッケージからの起動・操作を確認済み。実ブラウザーの検証範囲とは区別している。
 
 - Fedora 45 は x86_64 / aarch64 の両方で Firefox の専用起動からの取得と保存済みデータの読み取りも確認済み。それ以外のディストリビューション別テストは、実ブラウザーや鍵管理サービスの動作まで確認したものではない。
 - 専用ブラウザーの管理には Linux の `pidfd` API が必要（カーネル 5.3 以降）。
