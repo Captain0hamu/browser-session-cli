@@ -21,7 +21,7 @@
         filter = path: type:
           let name = baseNameOf path; in
           !(name == ".git" || name == "outputs" || name == ".cache" ||
-            name == "__pycache__" || pkgs.lib.hasPrefix "build" name ||
+            name == "__pycache__" || (type == "directory" && pkgs.lib.hasPrefix "build" name) ||
             name == "result" || pkgs.lib.hasPrefix "result-" name);
       };
       package = pkgs.stdenv.mkDerivation {
