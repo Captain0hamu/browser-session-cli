@@ -3,7 +3,7 @@
 set -eu
 umask 077
 
-if [ "${1:-}" = --inside ]; then
+if [ "${1:-}" = --inside ] || [ "${1:-}" = --preflight ]; then
     mkdir -p /work/tmp /work/home
     export TMPDIR=/work/tmp HOME=/work/home
     cd /work/source
@@ -11,25 +11,35 @@ if [ "${1:-}" = --inside ]; then
     # In particular BusyBox grep lacks the byte offsets used by PATH marker edits.
     for tool in grep stat dd readlink find sed cmp; do
         location=$(command -v "$tool") || {
-            echo "Synthetic gate requires GNU $tool on PATH" >&2
+            echo "Synthetic gate requires $tool on PATH with GNU-compatible features" >&2
             exit 1
         }
-        version=$("$tool" --version 2>&1) || {
-            echo "Synthetic gate requires GNU $tool: $location rejects --version" >&2
-            exit 1
-        }
-        case "$version" in
-            *GNU*) ;;
-            *) echo "Synthetic gate requires GNU $tool; PATH selects $location" >&2; exit 1 ;;
-        esac
-        printf '%s=%s\n%s\n' "$tool" "$location" "$version" >> /logs/gnu-tools.txt
+        version=$("$tool" --version 2>&1) || :
+        printf '%s=%s\n%s\n' "$tool" "$location" "$version" >> /logs/tool-versions.txt
     done
     # Exercise the exact grep options needed by the installer using only synthetic text.
     printf 'before\nsynthetic-marker\nafter\n' > /work/grep-probe.txt
     [ "$(LC_ALL=C grep -a -F -x -b -- synthetic-marker /work/grep-probe.txt)" = '7:synthetic-marker' ] || {
-        echo 'GNU grep byte-offset probe failed' >&2
+        echo 'grep requires GNU-compatible -a -F -x -b byte-offset features' >&2
         exit 1
     }
+    # Match the installer's redirected byte copies, including an EOF suffix that
+    # must not truncate bytes already written (also exercised with uutils dd).
+    printf '0123456789' > /work/dd-input.txt
+    printf '0123789' > /work/dd-expected.txt
+    if ! {
+        dd if=/work/dd-input.txt bs=65536 count=4 iflag=count_bytes conv=notrunc status=none > /work/dd-output.txt &&
+        dd if=/work/dd-input.txt bs=65536 skip=7 iflag=skip_bytes conv=notrunc status=none >> /work/dd-output.txt &&
+        dd if=/work/dd-input.txt bs=65536 skip=10 iflag=skip_bytes conv=notrunc status=none >> /work/dd-output.txt &&
+        cmp -s /work/dd-expected.txt /work/dd-output.txt
+    }; then
+        echo 'dd requires GNU-compatible byte counts/skips and nontruncating EOF copies' >&2
+        exit 1
+    fi
+    if [ "${1:-}" = --preflight ]; then
+        echo 'Synthetic tool capability preflight PASS'
+        exit 0
+    fi
     {
         cat /etc/os-release
         uname -sm
@@ -37,8 +47,8 @@ if [ "${1:-}" = --inside ]; then
         cmake --version
         python3 --version
         command -v grep
-        grep --version
-        flock --version
+        grep --version || :
+        flock --version || :
         pkg-config --modversion sqlite3 liblz4 jansson libcurl openssl gio-2.0
     } > /logs/versions.txt 2>&1
     (ldd --version || :) > /logs/libc.txt 2>&1
