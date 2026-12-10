@@ -3,8 +3,10 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/e713fda5ec9fad59317d86214b1ee646a11896ea";
   outputs = { self, nixpkgs }:
     let
-      system = "x86_64-linux";
       release = builtins.fromJSON (builtins.readFile ./release.json);
+      systems = [ "x86_64-linux" "aarch64-linux" ];
+      perSystem = nixpkgs.lib.genAttrs systems (system:
+      let
       pkgs = import nixpkgs {
         inherit system;
         config.allowUnfreePredicate = p:
@@ -36,13 +38,18 @@
         '';
       };
       static = pkgs.pkgsStatic;
-      portableCurl = static.curl.override { websocketSupport = true; };
-      portable = static.stdenv.mkDerivation {
+      mkPortable = target:
+        let cross = target.stdenv.hostPlatform.system != system; in
+        target.stdenv.mkDerivation {
         pname = "${release.name}-portable";
         version = release.version;
         src = source;
-        nativeBuildInputs = native ++ [ pkgs.python3 ];
-        buildInputs = (with static; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [ portableCurl ];
+        nativeBuildInputs = (if cross then [
+          pkgs.cmake pkgs.ninja target.buildPackages.pkg-config
+        ] else native) ++ [ pkgs.python3 ];
+        buildInputs = (with target; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [
+          (target.curl.override { websocketSupport = true; })
+        ];
         cmakeFlags = [
           "-DBUILD_TESTING=OFF"
           "-DBSESS_STATIC_LINK=ON"
@@ -50,22 +57,30 @@
           "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
           "-DCMAKE_SKIP_RPATH=ON"
           "-DCMAKE_EXE_LINKER_FLAGS=-static"
+        ] ++ pkgs.lib.optionals cross [
+          "-DCMAKE_CROSSCOMPILING_EMULATOR=${pkgs.qemu}/bin/qemu-aarch64"
         ];
         # Keep application .o files intact for LGPL replacement/relinking.
         dontStrip = true;
         # No wrapper or compiled-in browser/store path in the portable candidate.
       };
+      portable = mkPortable static;
+      hasChrome = system == "x86_64-linux";
     in {
-      packages.${system} = { default = package; ${release.legacy_name} = package;
+      packages = { default = package; ${release.legacy_name} = package;
         ${release.name} = package; inherit portable;
         portable-linker = static.binutils-unwrapped;
+      } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+        # Experimental cross candidate, not a verified release target.
+        portable-aarch64 = mkPortable pkgs.pkgsCross.aarch64-multiplatform.pkgsStatic;
       };
-      apps.${system} = {
+      apps = {
         default = {
           type = "app";
           program = "${package}/bin/${release.name}";
           meta.description = "Scoped native browser-session inspection";
         };
+      } // pkgs.lib.optionalAttrs hasChrome {
         chrome-session = {
           type = "app";
           meta.description = "Temporary managed Google Chrome session";
@@ -75,20 +90,26 @@
           ''}";
         };
       };
-      devShells.${system} = {
+      devShells = {
         default = pkgs.mkShell {
           packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [ bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools geckodriver ]);
           BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
           BSESS_TEST_PYTHON = "${testPython}/bin/python3";
         };
-        browsers = pkgs.mkShell {
+        browsers = pkgs.mkShell ({
           packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [
-            bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools firefox geckodriver google-chrome
-          ]);
-          BSESS_CHROME_BINARY = "${pkgs.google-chrome}/bin/google-chrome-stable";
+            bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools firefox geckodriver
+          ]) ++ pkgs.lib.optionals hasChrome [ pkgs.google-chrome ];
           BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
           BSESS_TEST_PYTHON = "${testPython}/bin/python3";
-        };
+        } // pkgs.lib.optionalAttrs hasChrome {
+          BSESS_CHROME_BINARY = "${pkgs.google-chrome}/bin/google-chrome-stable";
+        });
       };
+    });
+    in {
+      packages = nixpkgs.lib.mapAttrs (_: outputs: outputs.packages) perSystem;
+      apps = nixpkgs.lib.mapAttrs (_: outputs: outputs.apps) perSystem;
+      devShells = nixpkgs.lib.mapAttrs (_: outputs: outputs.devShells) perSystem;
     };
 }
