@@ -24,6 +24,17 @@ class ReleaseTests(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / 'config'),
                         XDG_DATA_HOME=str(home / 'data'), XDG_CACHE_HOME=str(home / 'cache'),
                         ZDOTDIR=str(home))
+        # These assets are shell-script fixtures, not foreign-architecture ELF.
+        # Exercise the fixed release target on any native test runner; the CLI
+        # and process suites still execute the runner's actual architecture.
+        commands = self.base / 'fixture-bin'
+        commands.mkdir(mode=0o700)
+        uname = commands / 'uname'
+        uname.write_text('#!/bin/sh\ncase "$1" in\n'
+                         '  -s) echo Linux;;\n  -m) echo x86_64;;\n'
+                         '  -r) echo 6.18.0-synthetic;;\n  *) exit 2;;\nesac\n')
+        uname.chmod(0o700)
+        self.env['PATH'] = str(commands) + os.pathsep + os.environ.get('PATH', '/usr/bin:/bin')
         self.project = self.base / 'project'
         (self.project / 'tools').mkdir(parents=True)
         for name in ('install.sh.in', 'tools/build-release.py', 'LICENSE'):
@@ -117,7 +128,7 @@ class ReleaseTests(unittest.TestCase):
             self.run_tool('--generate', ok=False)
             self.config[field] = previous
 
-    def test_package_and_actual_local_install(self):
+    def test_package_and_synthetic_installer_lifecycle(self):
         self.build()
         stem = 'seshpeek-0.3.0-linux-x86_64'
         for line in (self.output / 'SHA256SUMS').read_text().splitlines():
