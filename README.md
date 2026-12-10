@@ -6,10 +6,17 @@
 [![Release: 0.3.0](https://img.shields.io/badge/release-0.3.0-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Firefox / Google Chrome のタブや Cookie を調査し、認証や CSRF に関連する情報の候補を抽出する CLI ツール。
+Firefox / Google Chrome のタブや Cookie を調査し、認証や CSRF に関連する情報の候補を抽出する CLI / TUI ツール。
 プロファイルと対象 URL を絞り込み、候補が選ばれた根拠をターミナルや JSON で確認できる。
 
-[特徴](#特徴) · [インストール](#インストール) · [使い方](#使い方) · [対応状況](#対応状況)
+[特徴](#特徴) · [インストール](#-インストール) · [使い方](#-使い方) · [対応状況](#-対応状況)
+
+| コマンド | 用途 |
+|---|---|
+| `seshpeek` | CLI。対象や出力形式を指定して調査・スクリプト連携 |
+| `seshui` | TUI。ブラウザー・調査対象・抽出項目を画面上で選択（開発版） |
+
+旧名 `bsess` も CLI の互換コマンドとして利用できる。
 
 ## 特徴
 
@@ -17,13 +24,25 @@ Firefox / Google Chrome のタブや Cookie を調査し、認証や CSRF に関
 - **保存済みデータと起動中のブラウザーに対応** — Firefox の保存済みデータを読み取れるほか、専用に起動した Firefox / Google Chrome からも取得できる（Linux では条件付きで Chrome の保存済み Cookie にも対応）。
 - **候補と根拠をまとめて表示** — 認証や CSRF に関係しそうな Cookie などを抽出する。**サーバー側での認証の自動検証は行わない。**
 - **スクリプトに組み込みやすい出力** — JSON / NDJSON 出力、値を伏せる `--redact` オプション、Bash / Zsh / Fish の補完機能を備える。
-- **ネイティブ実行** — CLI の実行に Python や Node.js は不要。Linux では CMake または Nix、macOS では Homebrew と CMake でビルドできる。
+- **ネイティブ実行** — CLI / TUI ともに C17 製。実行に Python や Node.js は不要。Linux では CMake または Nix、実験的な macOS 版では Homebrew と CMake でビルドできる。
 
-## インストール
+## 📦 インストール
 
-配布対象とバージョンは [release.json](release.json) でも確認できる。
+> [!NOTE]
+> **公開版は 0.3.0（Linux x86_64・CLI のみ）。** `seshui` を含む開発版 0.4.0 は未リリース。
+> 開発版の定義は [release.json](release.json)、公開済みの配布物は [Releases](https://github.com/Captain0hamu/seshpeek/releases) で確認できる。
 
-### Linux x86_64
+| 導入方法 | 対象 | 利用できるコマンド |
+|---|---|---|
+| 1. 公開バイナリー | Linux x86_64 | `seshpeek`（0.3.0） |
+| 2. ソースからビルド | Linux x86_64 / aarch64、実験的 macOS | `seshpeek` / `seshui`（開発版）※ |
+| 3. Nix | Linux x86_64 / aarch64 | `seshpeek` / `seshui`（開発版）※ |
+
+※ TUI の動作確認は現時点で Linux x86_64。ARM / macOS での検証は進行中。
+
+### 1. 公開バイナリー — Linux x86_64
+
+導入先は `$HOME/.local`。公開版のインストーラーは PATH を自動設定しない。
 
 ```bash
 curl -fL -o seshpeek-install-0.3.0.sh \
@@ -35,13 +54,14 @@ export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
 ```
 
-> **注意:** Alpine Linux の BusyBox だけでは動作要件を満たさない。
-> アンインストールする場合は、同じスクリプトに `--prefix "$HOME/.local" --uninstall` を指定して実行する。
+インストーラーには POSIX sh、curl、GNU 系の基本コマンド、`flock`、`sha256sum` または `shasum` が必要。Alpine Linux の BusyBox だけでは動作要件を満たさない。
+アンインストールする場合は、同じスクリプトに `--prefix "$HOME/.local" --uninstall` を指定して実行する。ARM 向けの公式配布バイナリーは未提供。
 
-#### 開発版インストーラーの PATH 設定
+<details>
+<summary>開発版インストーラーの PATH 設定（ローカルの配布ファイルを使う場合）</summary>
 
 `main` ブランチの [install.sh](install.sh) は PATH の自動設定に対応している（**公開版 0.3.0 のスクリプトにはない機能**）。
-リポジトリ内で、手元に用意した検証済みの配布ファイル一式を指定して実行する。
+開発版 0.4.0 に一致する配布ファイル一式を手元に用意した場合は、リポジトリ内で以下を実行できる。0.4.0 のネットワーク経由の配布はまだ行っていない。
 
 ```bash
 sh ./install.sh --artifact-dir /absolute/path/to/verified-assets \
@@ -53,9 +73,14 @@ sh ./install.sh --artifact-dir /absolute/path/to/verified-assets \
 - 実行前の確認には `--dry-run` を使用できる。設定後は新しいターミナルを開いて反映させる。
 - Home Manager などでシェル設定を管理している場合は、`print` または `none` を選択する。
 
+</details>
+
 ### 2. ソースからビルドする — Linux
 
 **必要要件:** C17 コンパイラー、CMake 3.20 以降、および以下の開発用パッケージ
+
+<details>
+<summary>依存パッケージの導入 — Debian / Ubuntu・Fedora・Alpine</summary>
 
 ```bash
 # Debian / Ubuntu
@@ -73,6 +98,8 @@ sudo apk add build-base cmake ninja-build pkgconf sqlite-dev lz4-dev \
   jansson-dev curl-dev openssl-dev glib-dev
 ```
 
+</details>
+
 利用するディストリビューションのコマンドを実行したあと、ソースコードを取得してビルドする。
 
 ```bash
@@ -83,11 +110,14 @@ cmake --build build
 cmake --install build --prefix "$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
+seshui
 ```
 
-> **注意:** 専用ブラウザーから取得する機能には、**WebSocket 対応の libcurl** と対象のブラウザーが必要。Firefox の場合は `geckodriver` も必要になる。なお、Ubuntu 24.04 の標準 curl 8.5 は WebSocket に非対応のため、この機能は利用できない。
+専用ブラウザーから取得する機能には、**WebSocket 対応の libcurl** と対象のブラウザーが必要。Firefox の場合は `geckodriver` も必要になる。
+Ubuntu 24.04 の標準 curl 8.5 は WebSocket に非対応のため、保存済みデータの読み取りのみ利用できる。専用ブラウザーを使う場合は WebSocket 対応の curl、または下記の Nix 環境を利用する。
 
-#### macOS — 実験的な Firefox 対応
+<details>
+<summary>macOS のビルド手順 — 実験的な Firefox 対応</summary>
 
 対応しているのは Apple Silicon / Intel 環境の **Firefox の保存済みデータ**のみ（Chrome / Keychain、専用ブラウザーの起動・取得には未対応）。
 0.3.0 ではなく `main` ブランチのソースコードを使用し、Apple のコマンドライン開発ツールと Homebrew を準備したうえで、リポジトリ内で以下を実行する。
@@ -104,7 +134,10 @@ export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
 ```
 
-現在、インストール後の PATH 設定を含めた動作確認を進めている。Mac 向けの配布バイナリーやインストーラーは提供されておらず、Linux 用インストーラーも使用できない。
+CLI は両 CPU でビルド、インストール、PATH からの実行と補完ファイルの配置を確認済み。TUI のネイティブ動作確認は進行中。
+Mac 向けの配布バイナリーやインストーラーは提供されておらず、Linux 用インストーラーも使用できない。
+
+</details>
 
 #### PATH を次回以降も有効にする
 
@@ -123,13 +156,18 @@ Linux x86_64 / aarch64 が対象。Nix を導入済みの場合は、取得し�
 
 ```bash
 nix run . -- --help       # 一時的に実行
-nix profile install .    # ユーザー環境にインストール
+nix run .#seshui          # TUI を一時的に実行
+nix profile install .    # CLI / TUI をユーザー環境にインストール
 seshpeek --help
+seshui
 ```
 
 開発環境には `nix develop`、ブラウザー付きの環境には `nix develop .#browsers` を利用できる。
+NixOS は必須ではなく、ホストのシステム設定を変更する必要もない。
 
-## 使い方
+## ⌨️ 使い方
+
+### CLI
 
 ```bash
 # プロファイルと保存済みのタブを確認（既定は Firefox）
@@ -182,24 +220,56 @@ seshpeek browser stop -b chrome --instance 'INSTANCE_ID'
 - ログイン操作は起動したブラウザー上で行う。一時プロファイルの状態は終了後に破棄される。
 - Firefox では WebDriver BiDi、Google Chrome では CDP を使用する。ブラウザーによるページ取得やログイン時には通信が発生する。
 
-### TUI — 開発中・未リリース
+### TUI — 開発版 0.4.0
 
-ブラウザー → 調査対象 → 抽出する項目の順に選択できる、C17 製の TUI を実装中。
-タブ一覧にはメタデータのみを表示し、`s` / `c` キーの操作でセッション候補や Cookie を明示的に取得する構成になっている。
-取得結果はデフォルトで伏せ字になっており、`v` キーで値の表示・非表示を切り替えられる。Linux の疑似端末テスト 12 件は成功しているが、CLI 全体への統合確認は現在進行中。
+```bash
+seshui
+seshui --redact                    # 値を伏せたまま調査（表示切り替えを無効化）
+seshui --browser firefox --url https://example.test/
+```
 
-## 対応状況
+**ブラウザー → プロファイル / 起動済みインスタンス → タブ / URL → 抽出項目**の順に選択する。
+抽出項目はメタデータ・セッション候補・Cookie。タブ一覧の表示だけでは Cookie を取得しない。
+取得処理は CLI と共通で、結果はデフォルトで伏せ字になる。
+
+| キー | 操作 |
+|---|---|
+| `j` / `↓`、`k` / `↑` | 下へ・上へ移動 |
+| `l` / `→` / `Enter` | 選択 |
+| `h` / `←` | 戻る |
+| `b`、`e` | ブラウザー選択、抽出項目のメニュー |
+| `s`、`c` | セッション候補、Cookie を取得 |
+| `r` | 更新 |
+| `v` | 結果画面で値の表示・非表示を切り替え（`--redact` 指定時は無効） |
+| `[` / `]`、`0` | 長い JSON 行を左右にスクロール、位置をリセット |
+| `?`、`q` | ヘルプ、終了 |
+
+Firefox の保存済みデータ、Linux で専用起動済みの Firefox / Google Chrome を選択できる。TUI がブラウザーを自動起動することはない。
+Chrome の保存済みデータにはタブ一覧がないため、プロファイルと URL を事前に指定する。
+
+```bash
+seshui --browser chrome --backend offline \
+  --profile '/path/to/profile' --url https://example.test/ --key-store secret-service
+```
+
+> [!TIP]
+> TUI のアイコンを Nerd Font で表示する場合は `SESHPEEK_TUI_NERD_FONT=1 seshui` を使用する。
+> 通常は ASCII 表示のため、専用フォントは不要。CLI の通常出力や JSON にロゴは表示されない。
+
+## 🖥️ 対応状況
 
 以下は開発版の検証範囲。**公開版 0.3.0 の配布対象は Linux x86_64 のみ**。
 
-| 環境 | 確認した範囲 |
-|---|---|
-| Linux / NixOS・Debian x86_64 | ネイティブビルド、テスト、Firefox / 実 Google Chrome による取得 |
-| Ubuntu 26・Fedora 45・Alpine 3.23 / x86_64・aarch64 | ネイティブ環境でのソースビルドと CLI テスト（各 14 スイート・Python テスト 226 件が成功） |
-| macOS / Apple Silicon・Intel | **実験的対応**（Firefox の保存済みデータに限定し、ビルドと合成データの 4 スイートが成功） |
-| Windows | 未対応 |
+| 環境 | CLI の検証範囲 | TUI |
+|---|---|---|
+| Linux / NixOS・Debian x86_64 | ビルド・テスト、Firefox / 実 Google Chrome による取得 | Linux x86_64 で確認済み※ |
+| Ubuntu 26・Fedora 45・Alpine 3.23 / x86_64・aarch64 | 各環境でビルド・14 スイート・Python テスト 226 件が成功 | ディストリビューション別・ARM は検証中 |
+| macOS / Apple Silicon・Intel | **実験的対応**。Firefox の保存済みデータのみ。4 スイート、インストール後のテスト 8 件が成功 | 検証中 |
+| Windows | 未対応 | 未対応 |
 
-- Linux のディストリビューション別テストは、各環境での実ブラウザーや鍵管理サービスの動作まで確認したものではない。
+※ TUI は Linux x86_64 で CMake によるインストール後の疑似端末テスト 19 件、および Nix パッケージからの起動・操作を確認済み。CLI の表は TUI 追加前の検証結果で、0.4.0 全体の各 OS での確認は進行中。
+
+- Fedora 45 は x86_64 / aarch64 の両方で Firefox の専用起動からの取得と保存済みデータの読み取りも確認済み。それ以外のディストリビューション別テストは、実ブラウザーや鍵管理サービスの動作まで確認したものではない。
 - 専用ブラウザーの管理には Linux の `pidfd` API が必要（カーネル 5.3 以降）。
 
 | 取得内容 | Firefox：保存済み | Firefox：専用起動 | Chrome：専用起動 | Chrome：保存済み |
