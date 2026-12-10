@@ -18,7 +18,7 @@ Firefox / Google Chrome のタブや Cookie を調べ、認証・CSRF に関係�
 - **保存済みデータと起動中のブラウザー** — Firefox の保存済みデータを読み取り、専用に起動した Firefox / Google Chrome からも取得可能(Linux では条件付きで Chrome の保存済み Cookie にも対応)
 - **候補と根拠をまとめて表示** — 認証・CSRF に関係しそうな Cookie などを抽出。**サーバー上で認証の自動検証は無い**
 - **スクリプトにも組み込みやすい出力** — JSON / NDJSON、値を伏せる `--redact`、Bash / Zsh / Fish の補完を用意
-- **ネイティブ実行** — CLI の実行に Python / Node.js は不要。Linux は CMake または Nix、実験的な macOS 版は Homebrew と CMake でビルド可
+- **ネイティブ実行** — CLI の実行に Python / Node.js は不要。Linux は CMake または Nix、macOS 版は Homebrew と CMake でビルド
 
 ## インストール
 
