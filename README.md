@@ -6,30 +6,25 @@
 [![Release: 0.3.0](https://img.shields.io/badge/release-0.3.0-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**ブラウザーのセッションを、ターミナルから調べる。**
 
-Firefox / Google Chrome のタブや Cookie を調べ、認証・CSRF に関係する情報の候補を抽出する CLI です。
-プロファイルと対象の URL を絞り、候補を選んだ根拠をターミナルや JSON で確認できます。本体は C17 で実装しています。
+Firefox / Google Chrome のタブや Cookie を調べ、認証・CSRF に関係する情報の候補を抽出するCLIツール
+プロファイルと対象の URL を絞り、候補を選んだ根拠をターミナルや JSON で確認可能
 
 [特徴](#特徴) · [インストール](#インストール) · [使い方](#使い方) · [対応状況](#対応状況)
 
 ## 特徴
 
-- **対象を絞って調査** — プロファイル、URL、タブを指定。Cookie のドメイン、パス、コンテナー、パーティションの違いも保持します。
-- **保存済みデータと起動中のブラウザー** — Firefox の保存済みデータを読み取り、専用に起動した Firefox / Google Chrome からも取得できます。Linux では条件付きで Chrome の保存済み Cookie にも対応します。
-- **候補と根拠をまとめて表示** — 認証・CSRF に関係しそうな Cookie などを抽出。サーバー上で認証が成立するかは自動検証しません。
-- **スクリプトにも組み込みやすい出力** — JSON / NDJSON、値を伏せる `--redact`、Bash / Zsh / Fish の補完を用意しています。
-- **ネイティブ実行** — CLI の実行に Python / Node.js は不要。Linux は CMake または Nix、実験的な macOS 版は Homebrew と CMake でビルドできます。
+- **対象を絞って調査** — プロファイル、URL、タブを指定(Cookie のドメイン、パス、コンテナー、パーティションの違いも保持)
+- **保存済みデータと起動中のブラウザー** — Firefox の保存済みデータを読み取り、専用に起動した Firefox / Google Chrome からも取得可能(Linux では条件付きで Chrome の保存済み Cookie にも対応)
+- **候補と根拠をまとめて表示** — 認証・CSRF に関係しそうな Cookie などを抽出。**サーバー上で認証の自動検証は無い**
+- **スクリプトにも組み込みやすい出力** — JSON / NDJSON、値を伏せる `--redact`、Bash / Zsh / Fish の補完を用意
+- **ネイティブ実行** — CLI の実行に Python / Node.js は不要。Linux は CMake または Nix、実験的な macOS 版は Homebrew と CMake でビルド可
 
 ## インストール
 
-**すぐ使うなら Linux x86_64 向けの公開版 0.3.0。開発中の機能や Linux ARM はソースから導入してください。**
-macOS は後述の実験版のみです。配布対象とバージョンは [release.json](release.json) でも確認できます。
+配布対象とバージョンは [release.json](release.json) でも確認可能
 
-### 1. 公開版を導入する — Linux x86_64
-
-インストール先は `$HOME/.local`。コンパイラーや Nix は不要です。
-取得したスクリプトを確認してから実行します。0.3.0 は PATH を自動設定しません。
+### Linux x86_64
 
 ```bash
 curl -fL -o seshpeek-install-0.3.0.sh \
@@ -41,14 +36,13 @@ export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
 ```
 
-インストーラーには POSIX sh、curl、GNU 系の基本コマンド、`flock`、`sha256sum` または `shasum` が必要です。
-Alpine の BusyBox だけでは要件を満たしません。Linux aarch64 向けの公式配布バイナリーはまだありません。
-削除する場合は同じスクリプトに `--prefix "$HOME/.local" --uninstall` を指定します。
+Alpine の BusyBox だけでは要件を満たさないので注意
+削除する場合は同じスクリプトに `--prefix "$HOME/.local" --uninstall` を指定
 
 #### 開発版インストーラーの PATH 設定
 
-`main` の [install.sh](install.sh) は PATH の自動設定に対応しています。**公開版 0.3.0 のスクリプトにはない機能です。**
-リポジトリ内で、手元に用意した検証済みの配布ファイル一式を指定します。
+`main` の [install.sh](install.sh) は PATH の自動設定に対応しています。**公開版 0.3.0 のスクリプトにはない機能**
+リポジトリ内で、手元に用意した検証済みの配布ファイル一式を指定
 
 ```bash
 sh ./install.sh --artifact-dir /absolute/path/to/verified-assets \
@@ -58,11 +52,11 @@ sh ./install.sh --artifact-dir /absolute/path/to/verified-assets \
 `--shell` は `bash` / `zsh` / `fish`。省略時は `$SHELL` から判定します。
 `--path auto` はシェル設定に追記、`--path print` は設定コマンドの表示のみ、`--path none` は設定を省略します。
 実行前の確認には `--dry-run` を使えます。設定後は新しいターミナルを開いてください。
-Home Manager などでシェル設定を管理している場合は `print` または `none` を選びます。
+Home Manager などでシェル設定を管理している場合は `print` または `none` を選択
 
 ### 2. ソースからビルドする — Linux
 
-C17 コンパイラー、CMake 3.20 以降と、以下の開発用パッケージを準備します。
+Requires: C17 コンパイラー、CMake 3.20 以降と、以下の開発用パッケージ
 
 ```bash
 # Debian / Ubuntu
@@ -80,7 +74,7 @@ sudo apk add build-base cmake ninja-build pkgconf sqlite-dev lz4-dev \
   jansson-dev curl-dev openssl-dev glib-dev
 ```
 
-利用するディストリビューションのコマンドだけを実行し、続けてソースを取得します。
+利用するディストリビューションのコマンドを実行し、続けてソースを取得
 
 ```bash
 git clone https://github.com/Captain0hamu/seshpeek.git
@@ -92,14 +86,13 @@ export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
 ```
 
-専用ブラウザーから取得する機能には **WebSocket 対応の libcurl** と対象ブラウザーが必要です。Firefox には geckodriver も必要です。
-Ubuntu 24.04 の標準 curl 8.5 は WebSocket 非対応のため、この機能を使えません。保存済みデータの読み取りは利用できます。
-WebSocket 対応の curl を用意するか、下記の Nix 環境を利用してください。
+> 専用ブラウザーから取得する機能には **WebSocket 対応の libcurl** と対象ブラウザーが必要
+> Firefox には geckodriver も必要で、Ubuntu 24.04 の標準 curl 8.5 は WebSocket 非対応のため、この機能は使用不可
 
 #### macOS — 実験的な Firefox 対応
 
-対象は Apple Silicon / Intel の **Firefox の保存済みデータのみ**です。Chrome / Keychain、専用ブラウザーの起動・取得には未対応です。
-0.3.0 ではなく `main` のソースを使い、Apple のコマンドライン開発ツールと Homebrew を準備して、リポジトリ内で実行します。
+対象は Apple Silicon / Intel の **Firefox の保存済みデータ**のみ。(Chrome / Keychain、専用ブラウザーの起動・取得には未対応)
+0.3.0 ではなく `main` のソースを使い、Apple のコマンドライン開発ツールと Homebrew を準備して、リポジトリ内で実行。
 
 ```bash
 brew install cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
@@ -113,23 +106,22 @@ export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
 ```
 
-両 CPU のネイティブ環境でビルドと合成データによる 4 スイートのテストが成功しています。
-インストール後の PATH を含む確認は進行中です。Mac 向け配布バイナリー・インストーラーは未提供で、Linux 用インストーラーは使えません。
+インストール後の PATH を含む確認は進行中。Mac 向け配布バイナリー・インストーラーは未提供で、Linux 用インストーラーは使用不可。
 
 #### PATH を次回以降も有効にする
 
-公開版 0.3.0 と CMake によるインストールでは手動で設定します。
+公開版 0.3.0 と CMake によるインストールでは設定が必要。
 
-- **Bash:** `~/.bashrc` に `export PATH="$HOME/.local/bin:$PATH"` を一度追加。ログイン時に `.bashrc` を読まない構成では `.bash_profile` や `.profile` に設定します。
-- **Zsh:** `${ZDOTDIR:-$HOME}/.zshrc` に同じ `export` 行を追加します。
-- **Fish:** `fish_add_path "$HOME/.local/bin"` を実行します。
+- **Bash:** `~/.bashrc` に `export PATH="$HOME/.local/bin:$PATH"` を一度追加。ログイン時に `.bashrc` を読まない構成では `.bash_profile` や `.profile` に設定。
+- **Zsh:** `${ZDOTDIR:-$HOME}/.zshrc` に同じ `export` 行を追加。
+- **Fish:** `fish_add_path "$HOME/.local/bin"` を実行。
 
-上のコマンド例は Bash / Zsh 用です。Fish では `export PATH=…` の代わりに `fish_add_path` を使ってください。
-CMake とインストーラーは別の導入方式です。同じインストール先で混在させず、どちらかを選びます。
+上のコマンド例は Bash / Zsh 用です。Fish では `export PATH=…` の代わりに `fish_add_path` を使用
+CMake とインストーラーは別の導入方式です。同じインストール先で混在させず、どちらかを選択。
 
-### 3. Nix を使う — Linux の任意の選択肢
+### 3. Nix
 
-Linux x86_64 / aarch64 が対象です。Nix を導入済みなら、取得したリポジトリ内で実行できます。
+Linux x86_64 / aarch64 が対象。Nix を導入済みなら、取得したリポジトリ内で実行
 
 ```bash
 nix run . -- --help       # 一時的に実行
@@ -137,8 +129,7 @@ nix profile install .    # ユーザー環境にインストール
 seshpeek --help
 ```
 
-開発環境には `nix develop`、ブラウザー付きの環境には `nix develop .#browsers` を使えます。
-NixOS は必須ではなく、ホストのシステム設定を変更する必要もありません。
+開発環境には `nix develop`、ブラウザー付きの環境には `nix develop .#browsers` を使用可能
 
 ## 使い方
 
@@ -162,13 +153,13 @@ seshpeek cookies --url https://example.test/ --name sessionid
 seshpeek session https://example.test/ --json --redact
 ```
 
-`1:2` は `tabs` に表示された参照番号に置き換えます。有効期限は 300 秒です。
-期限切れや保存状態の変更後は `tabs` を再実行してください。`--pick` は対話端末でのみ使えます。
-プロファイルが複数ある場合は `--profile ID_OR_PATH` を指定します。対象を省略しても全サイトの抽出には進みません。
+`1:2` は `tabs` に表示された参照番号に置き換えます。有効期限は 300 秒
+期限切れや保存状態の変更後は `tabs` を再実行。`--pick` は対話端末でのみ使用可能
+プロファイルが複数ある場合は `--profile ID_OR_PATH` を指定
 
 ### Google Chrome の保存済み Cookie
 
-Linux で、プロファイルと URL を指定して読み取ります。復号には、ロック解除済みの Secret Service または KWallet5/6 に保存された既存の鍵が必要です。
+Linux で、プロファイルと URL を指定して読み取ります。復号には、ロック解除済みの Secret Service または KWallet5/6 に保存された既存の鍵が必要
 
 ```bash
 seshpeek doctor -b chrome --backend offline --profile '/path/to/profile' \
@@ -177,11 +168,10 @@ seshpeek cookies https://example.test/ -b chrome --backend offline \
   --profile '/path/to/profile' --key-store secret-service --redact
 ```
 
-暗号形式や鍵の利用可否によって取得できない場合があります。鍵の自動ロック解除や新規作成は行いません。
+暗号形式や鍵の利用可否によって取得できないケースあり
 
 ### 専用ブラウザーから取得する
 
-一時プロファイルでブラウザーを起動し、そのブラウザーを操作対象にします。
 
 ```bash
 seshpeek browser launch chrome --temporary --json
@@ -219,9 +209,8 @@ Linux のディストリビューション別テストは、各環境での実�
 | Cookie | SQLite | BiDi が返す範囲 | CDP が返す範囲 | 保存済み DB と WAL |
 | メモリー上だけの Cookie | 取得不可 | プロトコルが返す範囲 | プロトコルが返す範囲 | 取得不可 |
 
-`fetch` はデータの抽出であり、HTTP リクエストを送るコマンドではありません。
 認証付き HTTP 操作、トークン更新、Cookie 注入、DOM / storage / header の収集は提供していません。
 JSON / NDJSON に ANSI 制御文字は含めず、データは標準出力、診断は標準エラー出力に分けます。
-詳細なオプションは `seshpeek --help` / `seshpeek help session` で確認できます。旧名 `bsess` と `extract` も互換用に利用できます。
+詳細なオプションは `seshpeek --help` / `seshpeek help session` で確認可能。
 
-本体のライセンスは [MIT](LICENSE)。配布物の依存ライブラリーに関する通知・ソース・再リンク用資料は [リリース](https://github.com/Captain0hamu/seshpeek/releases)に同梱しています。
+本体のライセンスは [MIT](LICENSE)。配布物の依存ライブラリーに関する通知・ソース・再リンク用資料は [リリース](https://github.com/Captain0hamu/seshpeek/releases)に同梱
