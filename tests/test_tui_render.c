@@ -104,10 +104,64 @@ static void menus(void)
     json_decref(browsers);
 }
 
+static void horizontal_results(void)
+{
+    char result[10001];
+    memset(result, 'x', sizeof result - 1);
+    memcpy(result, "{\"value\":\"", 10);
+    memcpy(result + sizeof result - 7, "TAIL\"}", 6);
+    result[sizeof result - 1] = '\0';
+    bs_tui_view view = {.screen = BS_TUI_RESULT, .result = result,
+                        .columns = 80, .lines = 16, .redacted = true};
+    char *s = render(&view);
+    assert(!strstr(s, "TAIL"));
+    assert(strstr(s, "[/] horizontal | 0 reset"));
+    bounded(s, 80, 16, false);
+    free(s);
+    view.result_column = sizeof result - 7;
+    s = render(&view);
+    assert(strstr(s, "\033[7;1H< TAIL\"}"));
+    bounded(s, 80, 16, false);
+    free(s);
+    view.result_column = 0;
+    s = render(&view);
+    assert(!strstr(s, "TAIL"));
+    bounded(s, 80, 16, false);
+    free(s);
+
+    view.result = "A\xc2\x9b\033[99H\xe2\x80\xae";
+    for (size_t column = 0; column <= strlen(view.result); ++column) {
+        view.result_column = column;
+        s = render(&view);
+        assert(!strstr(s, "\033[99H"));
+        if (column == 2)
+            assert(strstr(s, "< \\x9b\\x1b[99H\\u202e"));
+        bounded(s, 80, 16, false);
+        free(s);
+    }
+    view.result_column = (size_t)-1;
+    const char *const empty_cases[] = {NULL, "", "\n", "short\nlonger\n"};
+    for (size_t i = 0; i < sizeof empty_cases / sizeof empty_cases[0]; ++i) {
+        view.result = empty_cases[i];
+        s = render(&view);
+        bounded(s, 80, 16, false);
+        free(s);
+    }
+    view.help = true;
+    s = render(&view);
+    assert(strstr(s, "[/] horizontal | 0 reset (result only)"));
+    assert(strstr(s, "h / Left") && strstr(s, "l / Right / Enter"));
+    assert(strstr(s, "b browser (clear scope/values) | e extraction items"));
+    assert(strstr(s, "? close help | q quit"));
+    bounded(s, 80, 16, false);
+    free(s);
+}
+
 int main(void)
 {
     assert(setlocale(LC_ALL, "C.UTF-8") || setlocale(LC_ALL, "en_US.UTF-8"));
     menus();
+    horizontal_results();
     json_t *records = json_array();
     assert(records);
     for (unsigned i = 0; i < 200; ++i) {

@@ -199,8 +199,8 @@ void bs_tui_render(FILE *out, const bs_tui_view *view)
     if (view->help) {
         static const char *const help[] = {
             "h / Left          Back (discard extracted values)",
-            "j / Down          Move down / scroll result",
-            "k / Up            Move up / scroll result",
+            "j / Down | k / Up Move down / up / scroll result",
+            "[/] horizontal | 0 reset (result only)",
             "l / Right / Enter Select / extraction items / details",
             "b browser (clear scope/values) | e extraction items",
             "r refresh | ? close help | q quit",
@@ -219,8 +219,12 @@ void bs_tui_render(FILE *out, const bs_tui_view *view)
         for (unsigned i = 0; i < capacity && *cursor; ++i) {
             const char *end = strchr(cursor, '\n');
             size_t length = end ? (size_t)(end - cursor) : strlen(cursor);
+            size_t offset = view->result_column < length ? view->result_column : length;
+            length -= offset;
             line = line_new(columns);
-            text_n(&line, cursor, length < 4096 ? length : 4096);
+            if (view->result_column)
+                text(&line, "< ");
+            text_n(&line, cursor + offset, length < 4096 ? length : 4096);
             /* A line delimiter is layout, never user-controlled terminal output. */
             if (length > 4096)
                 line.clipped = true;
@@ -247,7 +251,9 @@ void bs_tui_render(FILE *out, const bs_tui_view *view)
     draw(out, rows - 3, &line, false, false);
     label(out, rows - 2, columns, "h back | j/k move | l/Enter select | ? help | q quit", false);
     label(out, rows - 1, columns,
-          "b browser | e items | s session | c cookies | r refresh | v values (result)",
+          view->screen == BS_TUI_RESULT
+              ? "[/] horizontal | 0 reset | b browser | e items | v values"
+              : "b browser | e items | s session | c cookies | r refresh | v values (result)",
           false);
     label(out, rows, columns, "Candidates only; extraction is not authentication.", false);
 }
