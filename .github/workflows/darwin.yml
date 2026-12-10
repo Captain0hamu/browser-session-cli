@@ -63,12 +63,19 @@ jobs:
           expected=$(python3 -c 'import json; c=json.load(open("release.json")); print(c["name"]+" "+c["version"])')
           test "$(seshpeek --version)" = "$expected"
           test "$(bsess --version)" = "$expected"
-          for name in seshpeek bsess; do
+          tui_name=$(python3 -c 'import json; print(json.load(open("release.json")).get("tui_name", ""))')
+          if [ -n "$tui_name" ]; then
+            test "$(command -v "$tui_name")" = "$prefix/bin/$tui_name"
+            "$prefix/bin/$tui_name" --help | grep -F "Usage: $tui_name"
+          fi
+          for name in seshpeek bsess "$tui_name"; do
+            if [ -z "$name" ]; then continue; fi
             test -s "$prefix/share/bash-completion/completions/$name"
             test -s "$prefix/share/zsh/site-functions/_$name"
             test -s "$prefix/share/fish/vendor_completions.d/$name.fish"
           done
           python3 tests/test_darwin_offline.py "$(command -v seshpeek)"
+          python3 tests/test_tui.py "$(command -v seshpeek)"
       - name: Preserve native test evidence (not release artifacts)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
