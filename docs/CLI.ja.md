@@ -4,13 +4,14 @@
 `fetch` は情報抽出であり、HTTP 認証リクエストを送るコマンドではない。
 実機検証結果と未対応事項は `VALIDATION.ja.md` に別記する。
 P1 の用途別コマンド・color / help は実装・回帰 gate 通過済み。
-0.3.0の P4 local 移行と remote 改名、installer 強化後の個別試験・native lifecycle は完了。
-最新強化後の全 suite 再確認と最新 CI / release 公開は別 gate。P5全体の完了とは扱わない。
+[0.3.0 の Linux x86_64 release](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0) は公開済み。
+公開 assets の HTTPS / checksum、実 network install を検証した。開発版 main の追加機能とは区別する。
 [移行方針](MIGRATION.ja.md)、[UX 仕様](UX.ja.md) と実測記録を区別する。
 
 ## Build / install
 
-Nix は不要。[Distro 別 dependencies](BUILDING.ja.md) を準備し、checkout の root で実行する。
+Nix は不要。[Distro 別 dependencies](BUILDING.ja.md) を準備し、Linux checkout の root で実行する。
+公開 binary の固定 URL からの導入は [Install](INSTALL.ja.md#公開030の-network-install) へ。
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
@@ -30,7 +31,11 @@ Source install は shell startup を変更しない。[PATH の永続化](INSTAL
 Home Manager 等で管理する symlink 設定は上書きせず、`--path print` / `none` と手動設定を使う。
 詳細は [導入ガイド](INSTALL.ja.md#開発版-main-installer-所有の-path-設定) へ。
 
-Nix は任意の別経路: `nix run . -- --help`、`nix profile install .`、開発は `nix develop`。
+Main の macOS port は Firefox offline 限定の実験版。Arm64 / x86_64 の native build / synthetic tests は通過した。
+[Homebrew + CMake 手順](BUILDING.ja.md#macos--実験的-firefox-offline) を使い、live / Chrome / Keychain や Mac installer の対応とは混同しない。
+
+Nix は Linux x86_64 / aarch64 の任意経路: `nix run . -- --help`、`nix profile install .`、開発は `nix develop`。
+Native ARM CI 成功は未確認。macOS 向け Nix 出力はなく、Homebrew 経路を使う。
 既存 `firefox-local` や NixOS の system 設定は変更しない。
 Tests / native build の範囲と未検証 distro の区別は [BUILDING](BUILDING.ja.md) を参照する。
 

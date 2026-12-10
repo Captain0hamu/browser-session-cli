@@ -1,7 +1,8 @@
 # Install / update / rollback / uninstall
 
-0.3.0 の対象は Linux x86_64。Tag と公開 release の成立は別で、公開 download / installer の利用可能性は確認待ち。
-ここでは検証済み local assets、公開確認後の導入経路、source install を区別する。
+[0.3.0 を公開済み](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0)。配布 binary / installer の対象は Linux x86_64。
+公開 assets の匿名 HTTPS 取得、`SHA256SUMS` の8 entries、実 network install / uninstall を検証した。
+ここでは公開版、検証済み local assets、開発版 main、source install を区別する。
 開発版 main の PATH 自動設定は実装済みだが、immutable な0.3.0 tag の installer には含まれない。
 実測は [VALIDATION](VALIDATION.ja.md)、旧名互換は [MIGRATION](MIGRATION.ja.md) を参照する。
 
@@ -24,6 +25,7 @@ seshpeek-0.3.0-linux-x86_64
 seshpeek-0.3.0-linux-x86_64.LICENSE
 seshpeek-0.3.0-linux-x86_64.THIRD_PARTY_NOTICES
 seshpeek-0.3.0-linux-x86_64-materials.tar.gz
+seshpeek-0.3.0-source.tar.gz
 SHA256SUMS
 install.sh
 release.json
@@ -38,24 +40,28 @@ Binary だけでなく対応する source / notices / relink materials の取得
 既定 prefix は `$HOME/.local`。実行ファイルは `$HOME/.local/bin/seshpeek` と旧名 `bsess`。
 Nix、compiler、管理者権限は通常利用に不要。
 
-### 公開 release 確認後の network install
+### 公開0.3.0の network install
 
-**現時点では公開成功を未確認。以下は公開確認後に使う経路であり、URL の疎通検証済みという意味ではない。**
-[Releases](https://github.com/Captain0hamu/seshpeek/releases) で固定 version の assets と対応 materials を確認し、
-その release の `install.sh` を file として保存する。Main の script を0.3.0の script として使わない。
+[Release](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0) に9 assets を公開した。
+その固定 version の `install.sh` を file として保存する。Main の script を0.3.0の script として使わない。
 Download と実行を分離し、`curl | sh` は使わない。
 
 ```bash
-less ./install.sh
-sh ./install.sh --version 0.3.0 --prefix "$HOME/.local" --dry-run
-sh ./install.sh --version 0.3.0 --prefix "$HOME/.local"
+curl -fL -o seshpeek-install-0.3.0.sh \
+  https://github.com/Captain0hamu/seshpeek/releases/download/v0.3.0/install.sh
+less seshpeek-install-0.3.0.sh
+sh seshpeek-install-0.3.0.sh --version 0.3.0 --prefix "$HOME/.local" --dry-run
+sh seshpeek-install-0.3.0.sh --version 0.3.0 --prefix "$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 seshpeek --version
 seshpeek --help
 ```
 
 同じ配布元の unsigned checksum は署名や配布元の真正性保証ではない。
-公開確認前は次の local assets 手順を使う。
+公開 binary の SHA-256 は `a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63`。
+Private HOME / prefix への実 network install で aliases / help / version、tag の CLI14 tests、
+uninstall 時の foreign file 保持・stable lock / receipts を確認した。
+同じ配布 assets を手元に保存した場合は次の手順も使える。
 
 ### 手元の検証済み assets から導入
 
@@ -110,7 +116,7 @@ Source install は installer を呼ばず、PATH 自動設定も使わない。
 
 ### 開発版 main: installer 所有の PATH 設定
 
-**実装済み。公開0.3.0の script にはないため、上記0.3.0の実行例には渡さない。**
+**実装・private HOME での native lifecycle 検証済み。公開0.3.0の script にはないため、上記0.3.0の実行例には渡さない。**
 開発版の `install.sh --help` で flags を確認し、内容を読んだ上で、手元の検証済み assets を指定する。
 Main の script と0.3.0 tag の script は同じ version 表記でも同一ではない。
 
@@ -151,18 +157,25 @@ Rollback は startup file を変更しない。Uninstall の既定 `auto` は検
 周囲のユーザー設定と小さな所有記録を残す。編集済み / unsafe な設定は診断して保持する。
 `--uninstall --path print` / `none` は PATH cleanup も行わない。
 現在開いている shell の PATH は uninstall 後も自動変更されない。
+Main の native smoke では実 Bash の PATH 解決、CLI14 tests を2回、test-only upgrade / rollback、
+uninstall 後の rc 復元、reinstall 後の stable lock inode 維持を確認した。
+これは公開0.3.0 script に PATH 自動設定があるという意味ではない。
 
 ## 2. 通常の Linux source install
 
 [Debian / Ubuntu・Fedora・Alpine の build 手順](BUILDING.ja.md) を参照する。
 `cmake --install build --prefix "$HOME/.local"` の後は、上記の PATH 設定で `seshpeek` を直接実行する。
 これは installer の version / rollback / ownership 管理とは別方式。同じ prefix で混在させない。
+macOS は [Homebrew + 実験的 Firefox offline build](BUILDING.ja.md#macos--実験的-firefox-offline) を使う。
+Native arm64 / x86_64 CI の synthetic gate は通過したが、Mac 配布 binary / installer、signing / notarization は未提供。
 
-## 3. Nix — 任意
+## 3. Nix — Linux の任意経路
 
 Checkout から `nix run . -- --help` で一時実行、`nix profile install .` でユーザー profile へ導入できる。
 PATH は Nix 自身の導入設定を使い、この installer の PATH block は使わない。
 NixOS system 設定を変更する必要はない。開発環境は `nix develop`。
+Flake 出力は Linux x86_64 / aarch64。Native ARM の成功は別の検証であり、公開0.3.0の target は x86_64 のみ。
+macOS にこの Nix 手順は案内せず、上記 Homebrew 経路を使う。
 
 ## Lifecycle と中断時
 

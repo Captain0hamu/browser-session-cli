@@ -12,6 +12,7 @@
 **Browser session を、必要な scope だけ。**
 
 [![CI](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml/badge.svg)](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml)
+[![Release: 0.3.0](https://img.shields.io/badge/release-0.3.0-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/Captain0hamu/seshpeek/blob/main/LICENSE)
 
 Firefox / Google Chrome の tab・Cookie・認証/CSRF 関連候補を調査する native C17 CLI。
@@ -24,20 +25,24 @@ Firefox / Google Chrome の tab・Cookie・認証/CSRF 関連候補を調査す�
 
 ### 1. 配布 binary → ユーザー領域
 
-0.3.0 の Linux x86_64 向け公開 release は確認待ちです。
-公開確認後は [Releases](https://github.com/Captain0hamu/seshpeek/releases) から固定 version の
-`install.sh` を保存し、**内容を読んでから**実行します。`curl | sh` は使いません。
-手元の検証済み assets からの導入は [Install](docs/INSTALL.ja.md) へ。
+[0.3.0 — Linux x86_64](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0) を公開済み。
+固定 version の installer を保存し、**内容を読んでから**実行します。`curl | sh` は使いません。
 
 導入先は既定で `$HOME/.local`、実行ファイルは `$HOME/.local/bin/seshpeek`（旧名 `bsess` も維持）。
 0.3.0 の installer は PATH を自動編集しません。現在の shell では次を実行します。
 
 ```bash
+curl -fL -o seshpeek-install-0.3.0.sh \
+  https://github.com/Captain0hamu/seshpeek/releases/download/v0.3.0/install.sh
+less seshpeek-install-0.3.0.sh
+sh seshpeek-install-0.3.0.sh --version 0.3.0 --prefix "$HOME/.local" --dry-run
+sh seshpeek-install-0.3.0.sh --version 0.3.0 --prefix "$HOME/.local"
 export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
 ```
 
-PATH 永続化は [shell 別手順](docs/INSTALL.ja.md#path-を通す) を参照してください。
+公開 assets の HTTPS 取得・checksum と実 network install を検証しました。
+Unsigned checksum は署名ではありません。要件・local assets・PATH 永続化は [Install](docs/INSTALL.ja.md) へ。
 **開発版 main の installer は PATH 自動設定を実装済み**（既定 `--path auto`）。
 公開0.3.0の script にはないため、version を混同しないでください。
 Home Manager 等で shell 設定を管理する場合は、開発版でも `--path print` / `none` と宣言的な設定を使います。
@@ -58,10 +63,11 @@ seshpeek --help
 Managed live backend には WebSocket 対応 libcurl と対象 browser、Firefox には geckodriver も必要です。
 通常の native build は依存 library のある環境向けで、単体配布 binary とは別です。
 Source install は shell 設定を変更しません。PATH の永続化は [手動設定](docs/INSTALL.ja.md#path-を通す) へ。
-macOS は Firefox offline 限定の実験的 adapter を実装しましたが、native CI は確認待ちです。
-上記を macOS の動作済み手順として案内していません。
+macOS は **Firefox offline 限定の実験版**。Arm64 / x86_64 の native CI で build と synthetic tests を通過しました。
+[Homebrew + CMake 手順](docs/BUILDING.ja.md#macos--実験的-firefox-offline) を使います。
+Live / Chrome / Keychain、Mac 向け配布 binary・installer は未提供です。
 
-### 3. Nix — 任意
+### 3. Nix — Linux の任意経路
 
 ```bash
 nix run . -- --help       # Checkout から一時実行
@@ -70,6 +76,7 @@ seshpeek --help
 ```
 
 開発には `nix develop` と上記の CMake 手順を使えます。NixOS の system 設定変更は不要です。
+Flake の対象は Linux x86_64 / aarch64。macOS は上記 Homebrew 経路を使ってください。
 通常の Nix executable を単体コピーしても portable 配布にはなりません。
 
 ### 使い方
@@ -131,16 +138,15 @@ Browser 自身の起動・ページ取得・ログインは通信を伴います
 ## 対応状況
 
 **0.3.0 の配布 target は Linux x86_64。次の主軸は、Nix に依存しない複数 distro / CPU / macOS への移植です。**
-Version と配布 target の正は [release.json](release.json)。移植作業と0.3.0の公開 gate は別に管理します。
-公開 release / installer の配布開始は、この README では未確認です。
+Version と配布 target の正は [release.json](release.json)。公開0.3.0と main の移植作業は別に管理します。
 
 | OS / CPU | 状態 | 確認した範囲 / 次の作業 |
 |---|---|---|
 | Linux / NixOS x86_64 | 検証済み | Native build・tests・専用 Firefox / 実 Google Chrome |
 | Linux / Debian x86_64 | 検証済み | Native build・tests・browser / keyring、0.3.0 portable binary の移設 |
 | その他の Linux distro / x86_64 | **IN PROGRESS** | 複数 distro での native / runtime 検証を拡大。包括的な対応保証なし |
-| Linux / aarch64 | **IN PROGRESS** | 移植対象。現在は未対応・未検証 |
-| macOS / arm64・x86_64 | **IN PROGRESS** | Firefox offline 限定の実験実装。Native CI / 実機検証は未確認、正式対応ではない |
+| Linux / aarch64 | **IN PROGRESS** | Flake 出力を実装。Native ARM CI / browser の成功は未確認、0.3.0配布対象外 |
+| macOS / arm64・x86_64 | **EXPERIMENTAL** | Firefox offline 限定。Native CI の build / synthetic tests 通過、Linux と同機能ではない |
 | Windows | 対象外 | 今回の移植範囲には含めない |
 
 Debian の検証には container を使っており、別 kernel や別 CPU の実機成功を意味しません。
