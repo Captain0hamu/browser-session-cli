@@ -6,6 +6,10 @@
 /dist/
 /.cache/
 
+# Local agent instructions and internal planning / validation records.
+/AGENTS.md
+/docs/
+
 # Local browser state and sensitive output: never commit these.
 /runtime/
 /private/
