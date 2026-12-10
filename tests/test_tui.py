@@ -47,6 +47,7 @@ class Terminal:
         self.raw = bytearray()
         self.total = 0
         self.eof = False
+        self.split_trace = None
         self.process = subprocess.Popen(command, stdin=self.slave, stdout=self.slave,
                                         stderr=self.slave, env=env, start_new_session=True,
                                         close_fds=True)
@@ -57,7 +58,17 @@ class Terminal:
             self.process.send_signal(signal.SIGWINCH)
 
     def read(self, timeout):
-        if self.eof or not select.select([self.master], [], [], max(0, timeout))[0]:
+        if self.eof:
+            return
+        requested = max(0, timeout)
+        started = time.monotonic()
+        ready = bool(select.select([self.master], [], [], requested)[0])
+        selected = time.monotonic()
+        sample = [round(requested * 1000, 3), round((selected - started) * 1000, 3),
+                  ready, 0, 0]
+        if self.split_trace is not None and len(self.split_trace["waits_ms"]) < 32:
+            self.split_trace["waits_ms"].append(sample)
+        if not ready:
             return
         try:
             chunk = os.read(self.master, 65536)
@@ -65,6 +76,7 @@ class Terminal:
             if error.errno != errno.EIO:
                 raise
             chunk = b""
+        sample[3:] = [round((time.monotonic() - selected) * 1000, 3), len(chunk)]
         if not chunk:
             self.eof = True
             return
@@ -88,7 +100,10 @@ class Terminal:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or self.eof:
                 # Never include captured terminal output in failure diagnostics.
-                raise AssertionError("Timed out waiting for " + description)
+                diagnostic = ""
+                if self.split_trace is not None:
+                    diagnostic = "; split timing/state=" + self.split_diagnostic()
+                raise AssertionError("Timed out waiting for " + description + diagnostic)
             self.read(remaining)
 
     def ready(self, text):
@@ -97,18 +112,43 @@ class Terminal:
                            "idle " + text)
 
     def send(self, keys):
+        self.split_trace = None
         self.raw.clear()
         os.write(self.master, keys)
 
+    def split_diagnostic(self):
+        # Only fixed synthetic browser-menu predicates and numeric timings/counts.
+        # Never serialize a terminal frame, title, URL, profile or arbitrary input.
+        screen = self.screen
+        return json.dumps(dict(self.split_trace, state={
+            "frames": bytes(self.raw).count(FRAME),
+            "browser_menu": "Choose a browser" in screen,
+            "firefox_selected": bool(re.search(r"> [^\r\n]*Firefox", screen)),
+            "chrome_selected": bool(re.search(r"> [^\r\n]*Google Chrome", screen)),
+            "idle": "[idle]" in screen,
+            "exited": self.process.poll() is not None,
+        }), sort_keys=True)
+
     def split_arrow(self, final, interval=0.015, prefix=b"["):
-        self.send(b"\x1b")
+        self.raw.clear()
+        self.split_trace = {"writes_ms": [], "pending_bytes": [], "waits_ms": [],
+                            "interval_ms": interval * 1000}
+        started = time.monotonic()
+
+        def write(fragment):
+            os.write(self.master, fragment)
+            self.split_trace["writes_ms"].append(round((time.monotonic() - started) * 1000, 3))
+            pending = fcntl.ioctl(self.slave, termios.FIONREAD, struct.pack("i", 0))
+            self.split_trace["pending_bytes"].append(struct.unpack("i", pending)[0])
+
+        write(b"\x1b")
         for fragment in (prefix, final):
             # Drain redraws, but do not let an early redraw shorten the intended
             # fragment interval. The test exercises the inter-byte timeout.
             deadline = time.monotonic() + interval
             while time.monotonic() < deadline:
                 self.read(deadline - time.monotonic())
-            os.write(self.master, fragment)
+            write(fragment)
 
     def finish(self, code):
         deadline = time.monotonic() + 5
@@ -294,9 +334,11 @@ class TUI(unittest.TestCase):
             t.split_arrow(b"B", interval=0.1, prefix=prefix)
             t.expect(lambda s: re.search(r"> [^\r\n]*Google Chrome", s),
                      "delayed split Down arrow")
+            print("Delayed split Down timing/state: " + t.split_diagnostic(), flush=True)
             t.split_arrow(b"A", interval=0.1, prefix=prefix)
             t.expect(lambda s: re.search(r"> [^\r\n]*Firefox", s),
                      "delayed split Up arrow")
+            print("Delayed split Up timing/state: " + t.split_diagnostic(), flush=True)
         t.send(b"q")
         t.finish(0)
 
