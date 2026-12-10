@@ -18,6 +18,34 @@ if(BSESS_STATIC_LINK)
   set(PKG_CONFIG_ARGN --static)
 endif()
 pkg_check_modules(DEPS REQUIRED IMPORTED_TARGET sqlite3 liblz4 jansson libcurl openssl gio-2.0)
+include(CheckCSourceCompiles)
+include(CMakePushCheckState)
+cmake_push_check_state(RESET)
+set(CMAKE_REQUIRED_LIBRARIES PkgConfig::DEPS)
+check_c_source_compiles("#include <sqlite3.h>
+int main(void) { return sqlite3_deserialize(0, \"main\", 0, 0, 0, SQLITE_DESERIALIZE_READONLY); }"
+  BSESS_HAS_SQLITE_DESERIALIZE)
+if(NOT BSESS_HAS_SQLITE_DESERIALIZE)
+  message(FATAL_ERROR "SQLite headers/library must provide sqlite3_deserialize; install a compatible SQLite development package")
+endif()
+check_c_source_compiles("#include <curl/curl.h>
+#include <curl/websockets.h>
+int main(void) { size_t n = 0; const struct curl_ws_frame *meta = 0;
+  curl_ws_recv(0, 0, 0, &n, &meta); return (int)curl_ws_send(0, 0, 0, &n, 0, CURLWS_TEXT); }"
+  BSESS_HAS_CURL_WEBSOCKET_API)
+if(NOT BSESS_HAS_CURL_WEBSOCKET_API)
+  message(FATAL_ERROR "libcurl headers/library must provide the WebSocket API (curl_ws_recv/curl_ws_send); see docs/BUILDING.ja.md")
+endif()
+# These are API/link checks, not proof of runtime WebSocket or kernel support.
+check_c_source_compiles("#include <sys/syscall.h>
+#if !defined(SYS_pidfd_open) || !defined(SYS_pidfd_send_signal)
+#error Linux pidfd syscall declarations are required
+#endif
+int main(void) { return 0; }" BSESS_HAS_PIDFD_DECLARATIONS)
+if(NOT BSESS_HAS_PIDFD_DECLARATIONS)
+  message(FATAL_ERROR "Linux development headers must declare pidfd_open and pidfd_send_signal; numeric-PID signalling is not a fallback")
+endif()
+cmake_pop_check_state()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/data/auth-patterns.json")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/auth-patterns.json" BSESS_PATTERN_HEX HEX)
 string(REGEX REPLACE "(..)" "0x\\1," BSESS_PATTERN_BYTES "${BSESS_PATTERN_HEX}")

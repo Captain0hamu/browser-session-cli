@@ -489,8 +489,8 @@ static bool wire_open(wire *w, const char *url, double deadline, bs_error *e)
     (void)path;
     if (!curl_has_websocket()) {
         bs_fail(e, BS_UNSUPPORTED,
-                "libcurl lacks WebSocket support; use nix develop with curl.override { "
-                "websocketSupport = true; }");
+                "libcurl lacks WebSocket support; rebuild with a WebSocket-enabled libcurl "
+                "(see docs/BUILDING.ja.md)");
         return false;
     }
     /* curl's WebSocket transport is not an RFC6455 Accept verifier in every
@@ -1455,8 +1455,8 @@ json_t *bs_browser_launch(const bs_options *o, bs_error *e)
     }
     if (!curl_has_websocket()) {
         bs_fail(e, BS_UNSUPPORTED,
-                "libcurl lacks WebSocket support; use nix develop with curl.override { "
-                "websocketSupport = true; }");
+                "libcurl lacks WebSocket support; rebuild with a WebSocket-enabled libcurl "
+                "(see docs/BUILDING.ja.md)");
         return NULL;
     }
     const char *binary = o->binary;
