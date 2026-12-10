@@ -5,6 +5,93 @@
 実サイト手動確認の節に限り、ユーザーの明示許可を得て既存 Firefox profile を読み取った。
 実 Cookie/profile、account identity、応答 HTML は repo・検証ログへ保存していない。
 
+## 公開 v0.3.0・複数 distro・native Mac・ARM cross の結果確定（2026-12-10）
+
+先行 Linux x86_64 の P2〜P5 配布 goal は公開・network installまで確認した。
+新しい [porting goal](GOAL_PORTABILITY.ja.md) は継続中。以下の成功は commit / artifact / 実行方式ごとに分け、
+過去節の未完了状態・旧名・countsは当時の記録として保持する。
+
+### Immutable v0.3.0 の公開と匿名 network install
+
+公開先: [v0.3.0](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0)。
+Release workflow `48455503390` は全 jobs成功、対象は immutable `bbb2e2f`。
+`source.tar.gz` を含む9 assetsを公開し、匿名 HTTPSで取得した `SHA256SUMS` の8 entries全てを検証した。
+公開 executable の approved SHA-256は `a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63`。
+
+実 network installer を private HOME / prefixで実行し、両aliases / help、tagのCLI14 tests、
+owned uninstall、foreign sentinel保持、stable prefix lock / receiptsの保持が成功した。
+Evidenceは `/tmp/opencode/seshpeek-public-installer.log`、`/tmp/opencode/seshpeek-public-private-home.log`、
+`/tmp/opencode/seshpeek-release-48455503390.log`。
+公開 installer は shell startup filesを変更せず、PATHは手動設定。
+Main の新しい PATH flags / 自動設定をこの immutable assetへ適用・転記しない。
+Unsigned same-origin checksumsは破損検出であり、署名者真正性の証明ではない。
+
+### Native macOS arm64 / Intel の限定 gate
+
+対象 commitは `82eca127fd739491d8df0a90eec766e84a30da4c`、workflow `48463761562`。
+
+| Runner CPU | Native OS | Toolchain / SDK | CTest |
+|---|---|---|---|
+| arm64 | macOS15.8.2 | Apple Clang17 / SDK15.5 | 4/4成功、1.00秒 |
+| x86_64 | macOS15.7.9 | SDK15.5 | 4/4成功、3.61秒 |
+
+Configured4 suitesは Darwin Firefox-offline Python8 methods、completion-build5 methods、
+Darwin metadata C harness、unavailable-capability C harness。
+Native SDK / libc / filesystemで synthetic Firefox offline / CLI ordering と拒否境界を確認した。
+実 macOS Firefox browser smoke、Chrome / Keychain、managed live、Mach-O配布 / signing / notarizationは含まない。
+`e272c40` のprintf format annotationは Linux rebuild / selected tests成功だが、
+Apple Clangでwarningが消えたかを確認する最新CIは未実測。この旧commitの成功で代用しない。
+
+### Nixなし Linux distro / libc gate
+
+いずれも x86_64 Docker userspaceの native buildとCTestであり、別kernel / desktop / 実browserの成功ではない。
+
+| Distribution | Compiler / libc / curl | CTest14 suites | Private log directory |
+|---|---|---:|---|
+| Ubuntu26.04.1 | GCC15.2 / glibc2.43 / curl8.18、ws/wss=1 | 成功、204.39秒 | `/tmp/opencode/distro-ubuntu.PkXTS1/logs/` |
+| Fedora43 | GCC15.3.1 / glibc2.42 / curl8.15、ws/wss=1 | 成功、146.76秒 | `/tmp/opencode/distro-fedora.TwkXH8/logs/` |
+| Alpine3.23.8 | GCC15.2 / musl1.2.5 / curl8.23、ws/wss=1 | 成功、143.22秒 | `/tmp/opencode/distro-alpine.QgDfuA/logs/` |
+
+各 snapshotは207 Python methods + separate native process harness。Installer43を含む旧snapshotであり、
+mainのinstaller57 / 221 methods成功と混同しない。
+3つの source manifest bytesの SHA-256は共通で
+`eba2c79b9017f4a6950967f487a4f75eff0808f843a54db042dc7d25dd5a12e8`。
+Image / package / curl / source recordsは各log directoryに保持する。
+Fedora43は2026-12-02 EOL（containerの `SUPPORT_END` と公式discussion210034の記録）で、
+この結果は歴史的検証のみ。既定の推奨対象にせず、現行 Fedora45 gateは別担当が進行中。
+Ubuntu24.04も別途buildしたが、curl8.5は ws=0 / wss=0で live-protocolが失敗した。
+これは現行libcurl backendの既知制限であり、browserを別製品へ置換したり未実測fallbackで成功扱いしない。
+
+### Main の static ARM cross / QEMU と x86_64
+
+`78a2036` 系の現在の ARM static output:
+`/nix/store/0hjj70dd5d4926m8w0ibgilzbw03qx9s-seshpeek-portable-static-aarch64-unknown-linux-musl-0.3.0`。
+SHA-256: `89db4bc819f0e4f7924ee8419f343333a231eed54528149cde0b0c10b6caed32`。
+Actual ELFは AArch64、interpreter / dynamic sectionなし、application objects13個、installed completions6 filesを確認した。
+QEMU user-mode（x86_64 host）で CLI14 / UX18 / branding3 methodsが成功した。
+これは実ARM machine codeのemulated実行であり、native ARM / ARM browser / keyring成功ではない。
+`release.json` の公開targetは拡張しない。
+
+Current x86_64は dynamic / staticの両方でCLI14ずつ成功し、completions6 filesを確認した。
+Current static SHA-256: `7494c200c108e3ab415f824d8907daff5103e810fa2d19195dcdd539f53ea6de`。
+この新binaryを公開 v0.3.0 の `a411…` hashへ読み替えず、既存tag / assetsも上書きしない。
+旧harnessのobject数12というassertionは新しい `platform_linux.c` の13個と不一致だったが、
+CLI / completion成功と切り分け、最終ELF / 全13 objectsを別途確認した。
+Evidence: `/tmp/opencode/portability-current-{arm-build,arm-smoke,arm-elf,x86-build,x86-tests}.log` と
+`/tmp/opencode/portability-final-binary-evidence.log`。
+
+### 最新 host の full suites と実 browser / keyring
+
+先行節の host Release14 suites / 190.77秒、ASan・UBSan14 suites / 205.93秒を維持する。
+Linux登録対象の `def test_*` をregexで数え、221 Python methods（Darwin専用8を除く）+ native process harnessを確認した。
+Release / ASanの各binaryで Firefox live / persisted offline、実 Google Chrome live、
+Chrome offline / isolated actual Secret Serviceの3 smokesずつ（計6）が成功した。
+Firefox161.0 / geckodriver0.37.1、Google Chrome158.0.8127.88。
+Evidence: `/tmp/opencode/seshpeek-porting-browser-smoke.log`。
+
+Main新PATH機能は下記のprivate native smokeで確認済みだが、旧 approved binaryを組み合わせた独立検証である。
+今後の native ARM CI、Fedora45、最新MacCI、追加targetの実browser / packagingは未完了gateとして残す。
+
 ## Porting goal・cross-safe build・main PATH 機能の追加検証（2026-12-10）
 
 ユーザーの明示依頼で [GOAL_PORTABILITY](GOAL_PORTABILITY.ja.md) を active goal にした。
