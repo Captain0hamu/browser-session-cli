@@ -9,7 +9,7 @@ if [ "${1:-}" = --inside ] || [ "${1:-}" = --preflight ]; then
     cd /work/source
     # Validate the tools actually selected by PATH, not merely installed packages.
     # In particular BusyBox grep lacks the byte offsets used by PATH marker edits.
-    for tool in grep stat dd readlink find sed cmp; do
+    for tool in grep stat dd readlink find sed cmp ps; do
         location=$(command -v "$tool") || {
             echo "Synthetic gate requires $tool on PATH with GNU-compatible features" >&2
             exit 1
@@ -17,6 +17,12 @@ if [ "${1:-}" = --inside ] || [ "${1:-}" = --preflight ]; then
         version=$("$tool" --version 2>&1) || :
         printf '%s=%s\n%s\n' "$tool" "$location" "$version" >> /logs/tool-versions.txt
     done
+    # Test-only dependency: inspect numeric child ownership without process arguments.
+    # BusyBox ps exists on Alpine but does not support the TUI test's exact options.
+    if ! ps -axo pid=,ppid= > /work/ps-probe.txt || [ ! -s /work/ps-probe.txt ]; then
+        echo 'TUI tests require ps with numeric -axo pid=,ppid= output (procps)' >&2
+        exit 1
+    fi
     # Exercise the exact grep options needed by the installer using only synthetic text.
     printf 'before\nsynthetic-marker\nafter\n' > /work/grep-probe.txt
     [ "$(LC_ALL=C grep -a -F -x -b -- synthetic-marker /work/grep-probe.txt)" = '7:synthetic-marker' ] || {

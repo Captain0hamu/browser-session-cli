@@ -3,6 +3,8 @@ RUN dnf install -y gcc cmake ninja-build pkgconf-pkg-config ca-certificates git 
     sqlite-devel lz4-devel jansson-devel libcurl-devel openssl-devel glib2-devel \
     python3 python3-gobject python3-cryptography dbus-daemon bash zsh fish \
     coreutils util-linux findutils diffutils sed perl-Digest-SHA firefox
+# Test-only: TUI child cleanup assertions use procps-compatible numeric PID/PPID output.
+RUN dnf install -y procps-ng
 COPY geckodriver /usr/local/bin/geckodriver
 RUN mkdir -p /work && chmod 1777 /work
 ARG RUNNER_UID=1000

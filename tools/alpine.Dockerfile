@@ -3,6 +3,8 @@ RUN apk add --no-cache build-base cmake ninja pkgconf ca-certificates git \
     sqlite-dev lz4-dev jansson-dev curl-dev openssl-dev glib-dev \
     python3 py3-gobject3 py3-cryptography dbus bash zsh fish \
     coreutils util-linux findutils diffutils sed grep perl-utils
+# Test-only: BusyBox ps lacks the numeric PID/PPID options used by TUI assertions.
+RUN apk add --no-cache procps
 RUN mkdir -p /work && chmod 1777 /work
 ARG RUNNER_UID=1000
 RUN grep -q "^[^:]*:[^:]*:${RUNNER_UID}:" /etc/passwd || \
