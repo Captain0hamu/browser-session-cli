@@ -1,0 +1,237 @@
+#define _XOPEN_SOURCE 700
+#include "bsess_tui.h"
+#include <assert.h>
+#include <locale.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+static char *render(bs_tui_view *view)
+{
+    char *output = NULL;
+    size_t size = 0;
+    FILE *stream = open_memstream(&output, &size);
+    assert(stream);
+    bs_tui_render(stream, view);
+    assert(fclose(stream) == 0);
+    assert(size < 1024 * 1024);
+    return output;
+}
+
+/* Check every printable run in terminal cells, accepting only renderer-owned CSI. */
+static void bounded(const char *s, unsigned columns, unsigned rows, bool color)
+{
+    unsigned cells = 0;
+    mbstate_t state = {0};
+    while (*s) {
+        if (*s == '\033') {
+            assert(s[1] == '[');
+            s += 2;
+            const char *arguments = s;
+            while ((*s >= '0' && *s <= '9') || *s == ';')
+                ++s;
+            assert(*s == 'H' || *s == 'J' || (color && *s == 'm'));
+            if (*s == 'H') {
+                if (s != arguments) {
+                    unsigned row = 0, column = 0;
+                    assert(sscanf(arguments, "%u;%u", &row, &column) == 2);
+                    assert(row >= 1 && row <= rows && column == 1);
+                }
+                cells = 0;
+            }
+            ++s;
+            continue;
+        }
+        wchar_t wc;
+        size_t n = mbrtowc(&wc, s, MB_CUR_MAX, &state);
+        assert(n != (size_t)-1 && n != (size_t)-2 && n != 0);
+        int width = wcwidth(wc);
+        assert(width >= 0);
+        cells += (unsigned)width;
+        assert(cells < columns);
+        s += n;
+    }
+}
+
+static void menus(void)
+{
+    json_error_t error;
+    json_t *browsers = json_loads(
+        "[{\"id\":\"firefox\",\"name\":\"Firefox\",\"description\":\"Saved profiles\"},"
+        "{\"id\":\"chrome\",\"name\":\"Google Chrome\",\"description\":\"Unavailable on this target\"}]",
+        0, &error);
+    json_t *actions = json_loads(
+        "[{\"id\":\"metadata\",\"name\":\"Tab details\",\"description\":\"Metadata only\"},"
+        "{\"id\":\"session\",\"name\":\"Session candidates\",\"description\":\"Redacted extraction\"},"
+        "{\"id\":\"cookies\",\"name\":\"Cookies\",\"description\":\"Selected scope only\"}]",
+        0, &error);
+    assert(browsers && actions);
+    bs_tui_view view = {.screen = BS_TUI_BROWSERS, .records = browsers,
+                        .columns = 80, .lines = 24, .redacted = true};
+    char *s = render(&view);
+    assert(strstr(s, "Choose a browser"));
+    assert(strstr(s, "> firefox | Firefox | Saved profiles"));
+    assert(strstr(s, "chrome | Google Chrome | Unavailable on this target"));
+    assert(strstr(s, "b browser | e items | s session | c cookies | r refresh | v values (result)"));
+    assert(strstr(s, "h back | j/k move | l/Enter select | ? help | q quit"));
+    bounded(s, 80, 24, false);
+    free(s);
+    view.screen = BS_TUI_ACTIONS;
+    view.records = actions;
+    view.selected = 1;
+    s = render(&view);
+    assert(strstr(s, "Choose extraction item"));
+    assert(strstr(s, "  metadata | Tab details | Metadata only"));
+    assert(strstr(s, "> session | Session candidates | Redacted extraction"));
+    assert(strstr(s, "  cookies | Cookies | Selected scope only"));
+    bounded(s, 80, 24, false);
+    free(s);
+    assert(json_object_set_new(json_array_get(actions, 0), "description",
+                               json_string("\033]52;c;synthetic\a\xe2\x80\xae")) == 0);
+    s = render(&view);
+    assert(strstr(s, "\\x1b]52;c;synthetic\\x07\\u202e"));
+    assert(!strstr(s, "\033]52"));
+    bounded(s, 80, 24, false);
+    free(s);
+    view.help = true;
+    view.lines = 16;
+    s = render(&view);
+    assert(strstr(s, "b browser (clear scope/values) | e extraction items"));
+    assert(strstr(s, "r refresh | ? close help | q quit"));
+    bounded(s, 80, 16, false);
+    free(s);
+    json_decref(actions);
+    json_decref(browsers);
+}
+
+int main(void)
+{
+    assert(setlocale(LC_ALL, "C.UTF-8") || setlocale(LC_ALL, "en_US.UTF-8"));
+    menus();
+    json_t *records = json_array();
+    assert(records);
+    for (unsigned i = 0; i < 200; ++i) {
+        json_t *record = json_pack("{s:i,s:s,s:s,s:s,s:s,s:s}", "id", (int)i, "name", "Synthetic",
+                                   "path", "/synthetic/profile", "title", "Title", "url",
+                                   "https://example.test/", "context", "default");
+        assert(record && json_array_append_new(records, record) == 0);
+    }
+    bs_tui_view view = {.screen = BS_TUI_PROFILES,
+                        .records = records,
+                        .columns = 80,
+                        .lines = 24,
+                        .browser = "firefox",
+                        .scope = "Synthetic",
+                        .status = "Ready",
+                        .redacted = true};
+    char *s = render(&view);
+    assert(strstr(s, "Profiles / managed instances"));
+    assert(strstr(s, "> 0 | Synthetic | /synthetic/profile"));
+    assert(!strstr(s, "14 | Synthetic"));
+    assert(strstr(s, "? help") && !strstr(s, "h help"));
+    bounded(s, 80, 24, false);
+    free(s);
+    assert(json_object_set_new(json_array_get(records, 0), "description",
+                               json_string("Not a profile path")) == 0);
+    s = render(&view);
+    assert(strstr(s, "> 0 | Synthetic | /synthetic/profile"));
+    assert(!strstr(s, "Not a profile path"));
+    bounded(s, 80, 24, false);
+    free(s);
+
+    view.screen = BS_TUI_TABS;
+    view.first = 50;
+    view.selected = 51;
+    view.color = true;
+    s = render(&view);
+    assert(strstr(s, "> 51 | default | Title | https://example.test/"));
+    assert(strstr(s, "\033[1;38;5;141;48;5;53m"));
+    assert(!strstr(s, "> 0 | default"));
+    bounded(s, 80, 24, true);
+    free(s);
+
+    view.color = false;
+    view.screen = BS_TUI_RESULT;
+    view.result = "{\n  \"key\": \"synthetic\"\n}\n";
+    view.result_scroll = 1;
+    s = render(&view);
+    assert(strstr(s, "\033[7;1H  \"key\": \"synthetic\"\033[8;1H}"));
+    assert(!strstr(s, "synthetic\"~"));
+    bounded(s, 80, 24, false);
+    free(s);
+
+    view.result_scroll = 0;
+    view.result = "\033]52;c;INJECT\a\r\t\xc2\x9b\xe2\x80\xae\xff";
+    view.browser = "\033[31m";
+    view.scope = "\xe2\x81\xa6";
+    view.status = "\xff\033[99H";
+    s = render(&view);
+    assert(strstr(s, "\\x1b]52;c;INJECT\\x07\\x0d\\x09\\x9b\\u202e\\xff"));
+    assert(strstr(s, "\\u2066") && strstr(s, "\\x1b[31m"));
+    assert(!strstr(s, "\033]52") && !strstr(s, "\033[99H"));
+    bounded(s, 80, 24, false);
+    free(s);
+
+    char wide[16384];
+    size_t offset = 0;
+    for (unsigned i = 0; i < 2000; ++i) {
+        memcpy(wide + offset, "\xe7\x95\x8c\xcc\x81", 5);
+        offset += 5;
+    }
+    wide[offset] = '\0';
+    view.result = wide;
+    view.scope = wide;
+    view.status = wide;
+    for (unsigned columns = 3; columns <= 300; ++columns) {
+        view.columns = columns;
+        view.lines = columns < 60 ? 5 : 16;
+        s = render(&view);
+        assert(strstr(s, "q"));
+        bounded(s, columns, view.lines, false);
+        free(s);
+    }
+    view.columns = 80;
+    view.lines = 24;
+    view.help = true;
+    s = render(&view);
+    assert(strstr(s, "h / Left") && strstr(s, "l / Right / Enter"));
+    assert(strstr(s, "? close help | q quit"));
+    bounded(s, 80, 24, false);
+    free(s);
+    view.help = false;
+    view.nerd_font = true;
+    s = render(&view);
+    assert(strstr(s, "\xef\x81\xae"));
+    bounded(s, 80, 24, false);
+    free(s);
+    view.nerd_font = false;
+    view.busy = true;
+    view.screen = BS_TUI_PROFILES;
+    json_t *record = json_array_get(records, 0);
+    assert(json_object_set_new(record, "name", json_string("\033[99H\xe2\x80\xae")) == 0);
+    view.first = 0;
+    s = render(&view);
+    assert(strstr(s, "\\x1b[99H\\u202e"));
+    assert(strstr(s, "[working...]") && strstr(s, "Working | "));
+    bounded(s, 80, 24, false);
+    free(s);
+    assert(setlocale(LC_ALL, "C"));
+    view.screen = BS_TUI_RESULT;
+    s = render(&view);
+    assert(strstr(s, "\\u754c\\u0301"));
+    bounded(s, 80, 24, false);
+    free(s);
+    view.columns = 1000;
+    view.lines = 1000;
+    s = render(&view);
+    bounded(s, 300, 120, false);
+    free(s);
+    view.columns = 1;
+    view.lines = 1;
+    s = render(&view);
+    assert(!strcmp(s, "\033[H\033[2Jq"));
+    free(s);
+    json_decref(records);
+    puts("tui renderer: synthetic escaping, viewport, color and Unicode checks passed");
+    return 0;
+}
