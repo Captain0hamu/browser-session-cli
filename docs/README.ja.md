@@ -1,20 +1,21 @@
 # 開発資料の入口
 
-更新: 2026-12-09。正式名 `seshpeek` / legacy `bsess`、version0.3.0の local 移行検証は完了。
+更新: 2026-12-10。正式名 `seshpeek` / legacy `bsess`。
+現在は複数 Linux distro / CPU と macOS の porting goal を実装中。既存 v0.3.0 tag は変更しない。
 名前・version の正は [release.json](../release.json)。Remote は `Captain0hamu/seshpeek` へ改名済み。
 P1 の用途別 CLI / help / terminal UX は実装し、今回の回帰 gate を通過した。
-実測結果は [VALIDATION](VALIDATION.ja.md) の記録に限る。追加依頼により P2〜P5 の継続作業へ進んだ。
+実測結果は [VALIDATION](VALIDATION.ja.md) の記録に限り、旧 release と新しい main の結果を区別する。
 
 ## Active loop
 
 **[GOAL_PORTABILITY.ja.md](GOAL_PORTABILITY.ja.md) が2026-12-10の追加依頼後の active goal。**
 複数 Linux distro / CPU architecture と macOS の移植性改善が主目標。README 刷新は副作業。
 [GOAL_REMAINING.ja.md](GOAL_REMAINING.ja.md) は先行する Linux x86_64 配布 goal の記録。
-P2 → P3 → P4 → P5 の gate を順に検証する。P1 の互換性・既存差分は維持する。
-本体 MIT と正式名は決定済み。P3 material の技術 gate、P4 local 移行回帰は通過。
-P5 installer43 / release24の個別試験と stable-lock uninstall / reinstall の native lifecycle は通過。
-以前の Release / ASan・UBSan 各13 suites、Nix package、修正後 Debian gate は通過。
-最新 installer 強化後の全 suite 再確認・最新 remote CI / tag / 公開 gate は未完了で、P5全体の完了とはしない。
+Linux host の最新 Release / ASan・UBSan は各14 suites成功。Installer57 / release24 / completion-build5を含む。
+Cross-safe completion、POSIX / Linux metadata 分離、明示 experimental Darwin Firefox-offline-only adapter を実装した。
+Ubuntu / Fedora / Alpine と aarch64 の新 gate は進行中で、macOS native CI も結果未確認。
+新しい installer PATH setup は main の機能であり、既存 tag / assets の機能へ読み替えない。
+既存 v0.3.0 の tag は push 済みだが release workflow / 公開は確認待ち。新 port の対応完了とは別 gate。
 実機未検証の target や未公開 artifact を、対応・公開済みと扱わない。
 
 読む順:
@@ -24,7 +25,7 @@ P5 installer43 / release24の個別試験と stable-lock uninstall / reinstall �
 3. [P1 UX 仕様・受入条件](UX.ja.md)
 4. [段階・優先度・完了 gate](ROADMAP.ja.md)
 5. [実測済みの検証記録](VALIDATION.ja.md)
-6. [Active goal 本文](GOAL_REMAINING.ja.md)
+6. [Active goal 本文](GOAL_PORTABILITY.ja.md)
 7. [正式名への移行と互換方針](MIGRATION.ja.md)
 
 ## 資料の役割
@@ -37,6 +38,9 @@ P5 installer43 / release24の個別試験と stable-lock uninstall / reinstall �
 | [ROADMAP](ROADMAP.ja.md) | P1 → P2 → P3 → P4/P5 の依存関係 |
 | [GOAL_PROMPT](GOAL_PROMPT.ja.md) | 完了した P1 実装依頼 |
 | [GOAL_REMAINING](GOAL_REMAINING.ja.md) | 追加依頼後の P2〜P5 継続 goal |
+| [GOAL_PORTABILITY](GOAL_PORTABILITY.ja.md) | **現在の active goal**: 複数 distro / CPU / macOS、対象別の実測 gate |
+| [BUILDING](BUILDING.ja.md) | Native / cross build、依存 API と completion の build-host 条件 |
+| [DARWIN_EXPERIMENTAL](DARWIN_EXPERIMENTAL.ja.md) | Firefox offline-only の実装境界と未確認 native gate |
 | [CAPABILITIES](CAPABILITIES.ja.md) | 現行 backend の対応表 |
 | [VALIDATION](VALIDATION.ja.md) | Build / tests / browser / 限定的な実サイト確認の実測 |
 | [PORTABILITY](PORTABILITY.ja.md) | 現在の Linux 依存、未対応 OS、友人端末試験の注意 |

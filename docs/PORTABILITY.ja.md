@@ -1,6 +1,7 @@
 # 移植性と配布試験
 
-更新: 2026-12-09。P1 / P2 gate 通過後の [継続 goal](GOAL_REMAINING.ja.md) で P3〜P5 を進めている。
+更新: 2026-12-10。ユーザーの明示依頼による [porting goal](GOAL_PORTABILITY.ja.md) が現在の active goal。
+複数 Linux distro / libc / CPU と macOS の実装・実測が主目標。先行 [配布 goal](GOAL_REMAINING.ja.md) と既存 v0.3.0 tag は別に維持する。
 実測は [VALIDATION](VALIDATION.ja.md)、段階の gate は [ROADMAP](ROADMAP.ja.md) を参照する。
 Native C17 は OS 非依存の保証ではなく、対象ごとの adapter と runtime 検証が必要。
 
@@ -8,32 +9,45 @@ Native C17 は OS 非依存の保証ではなく、対象ごとの adapter と r
 
 | Target | 状態 |
 |---|---|
-| Linux/NixOS x86_64 | P2a の native Release / ASan・UBSan、専用 browser 回帰を実施 |
-| Linux/Debian x86_64 | P2b native Release / ASan・UBSan と dedicated Firefox / 実 Chrome / keyring gate 通過 |
-| Linux aarch64 | 未対応・未検証。現在の flake 出力は x86_64-linux のみ |
-| macOS arm64 / x86_64 | 未対応・未検証。Darwin process / Keychain / browser crypto / packaging が必要 |
+| Linux/NixOS x86_64 | 最新 main の native Release / ASan・UBSan 各14 suites成功。旧 browser gate と今回の suite 結果は区別 |
+| Linux/Debian x86_64 | 先行 snapshot の native Release / ASan・UBSan 各13 suitesと計6実 browser / keyring smokes成功。新 PATH機能の Debian実測とはしない |
+| Ubuntu26.04 / Fedora43 / Alpine3.23 | 新しい distro / libc Docker gate は実行中。まだ成功を主張しない |
+| Linux aarch64 | Build / dependency / emulation gate を整備中。ARMでの runtime / browser 成功は未確認 |
+| macOS arm64 / x86_64 | 明示 opt-in Firefox offline-only adapter を実装。Native CI は結果未確認、managed live / Chrome offline / Keychain は未実装 |
 | Windows | ROADMAP のこの系列では対象外 |
 
-最初の配布検証 target は、既存 baseline の CPU を維持する Linux x86_64 とする。
+既存 v0.3.0 の配布 target は Linux x86_64 のまま。新 target はこの goal の対象別 gate を通すまで追加しない。
 Linux の container 実行は別 distribution の native libraries を検証するもので、別 kernel / 実 desktop /
 別 CPU の成功ではない。Emulation や cross compile を実機 browser 成功へ読み替えない。
-macOS 等は CMake で unsupported と明示し、未検証の fallback adapter は作らない。
+Darwin は CMake の `BSESS_EXPERIMENTAL_DARWIN=ON` を明示した場合だけ configure できる。
+Linux API / 鍵による fallback や unsafe な numeric-PID signal で未実装 capability を代用しない。
+実装範囲・native SDK 不在・workflow の境界は [DARWIN_EXPERIMENTAL](DARWIN_EXPERIMENTAL.ja.md)。
 
 Installer の kernel >=5.3判定は pidfd API の前提条件であり、minimum kernel の runtime 実測ではない。
 今回観測した kernel は6.18系。Seccomp / sandbox による拒否は kernel version だけでは判定できない。
 Bootstrap は Linux/GNU core tools / `flock` 等を必要とし、native CLI の runtime 要件とは分ける。
 導入・保持・中断復旧の手順は [INSTALL](INSTALL.ja.md)。
 
-## P2a の OS 境界
+## OS 境界と build-host 操作
 
 | File | 役割 |
 |---|---|
 | `include/bsess_process.h` | Process identity、verified signal、subreaping、randomness、pipe、起動 binary 探索の契約 |
 | `src/process_linux.c` | `/proc` start-time / group / zombie、pidfd、direct-child 再検証、subreaper、getrandom、pipe2、Linux binary 名 |
 | `include/bsess_platform.h` | File timestamps / identity、RSS units、self executable / Firefox registry roots、runtime directory API |
-| `src/platform_posix.c` | 現在は Linux のみ。mtime/ctime nanoseconds、KiB、`/proc/self/exe`、Linux profile paths、fd-relative runtime 管理 |
+| `src/platform_posix.c` | 共有 POSIX identity / timestamp comparison と fd-relative private runtime 管理 |
+| `src/platform_linux.c` | Linux timestamps / RSS KiB / `/proc/self/exe` / Firefox registry roots |
+| `src/platform_darwin_metadata.c` | Darwin timestamps / RSS bytes→KiB / dyld executable path / Firefox roots。Native未実測 |
 | `src/live.c` | Browser protocol と owned supervisor orchestration。Linux 固有の process 操作は上記 API を呼ぶ |
 | `src/key_store.c` | 現行 Linux GIO / D-Bus key service adapter。Keychain 実装ではない |
+| `src/*_unavailable.c` | Experimental Darwin の live / Chrome / key storage を明示拒否する adapters |
+
+Shell completion は build 時に3種類を生成し、install は両 entrypoint 名の6 filesをコピーするだけで target executable を起動しない。
+Cross build は emulator、同 version の host generator、または明示的な completion disable が必要。
+Native private prefix の6 completion files / aliases と helper5 tests、configure policy の拒否 / host-generator許可を確認した。
+Fake aarch64 configure は native compiler を使う policy testであり、ARM code生成・ARM runtimeの証拠ではない。
+Linux の configure は SQLite deserialize / curl WebSocket / pidfd declarations の compile/link を検査するが、runtime機能の証明ではない。
+Browser fallback path の NixOS固有 `/run/current-system/sw/bin` を除去した。詳細は [BUILDING](BUILDING.ja.md)。
 
 PID の数値だけでは停止しない。Handle を取得 → start-time / group を再検証 → その pidfd へ signal
 の順を維持する。子孫回収は subreaper 専用 process の direct children だけを扱う。
@@ -50,7 +64,7 @@ Native 操作と read-only completion は `bs_runtime_open()` の同一 policy �
 
 1. 非空 `XDG_RUNTIME_DIR` があれば優先し、owned・0700 相当の private directory のみ許容。
    Child は `bsess`。
-2. 省略時は非空 `TMPDIR`、それも省略時は `/tmp`。Child は `bsess-UID`。
+2. 省略時は非空 `TMPDIR`、それも省略時は Linux `/tmp` / experimental Darwin `/private/tmp`。Child は `bsess-UID`。
    Base は effective UID または root 所有で、group/world writable なら sticky bit が必要。
 3. 設定値は absolute な既存 directory が必要。不正な設定時は他の場所へ黙って fallback しない。
    最終 symlink（末尾 slash 付きも含む）、unsafe permissions、他 UID の child を拒否する。
@@ -64,7 +78,8 @@ CI は owned private `TMPDIR` を用意する。実サイト checker の opt-in 
 
 ## Native build と配布 artifact は別
 
-CMake / pkg-config の依存は SQLite、LZ4、Jansson、WebSocket 対応 libcurl、OpenSSL、GIO/GLib。
+Linux の CMake / pkg-config 依存は SQLite、LZ4、Jansson、WebSocket 対応 libcurl、OpenSSL、GIO/GLib。
+Experimental Darwin は GIO / live用API checksを選ばない。実際の platform別定義は CMake と [BUILDING](BUILDING.ja.md) を参照する。
 Tests は Python、GI / cryptography、実 Bash/Zsh/Fish 等を使用するが、本体の runtime は native C。
 Firefox live の geckodriver、実 Firefox / Google Chrome、Chrome offline の session D-Bus と
 key service は外部 runtime requirements。Chromium を Google Chrome の代用にはしない。
@@ -76,14 +91,16 @@ P3 candidate は rule DB を内蔵し、musl/static libraries による単一 ex
 最終0.3.0の同じ binary hash でも host / Nix store・source 不在 Debian の移設・実 browser / keyring を検証した。
 ただし dependency 由来の store 文字列は残る。0.3.0の source / notices / LGPL relink 材料の技術 gate は通過した。
 通常の Nix package と static artifact、公開 release は別物。
-本体 [MIT](../LICENSE) は承認済み。P5 installer 強化後の個別試験 / native lifecycle は通過。
-修正後 Debian の Release / ASan・UBSan 各13 suitesと計6 browser/keyring smokes、Nix package の aliases / completion も成功。
-最新 installer 強化後の host 全 suite 再確認と最新 CI / 公開 gate は未完了。他 OS / kernel / 友人端末の成功を意味しない。
+本体 [MIT](../LICENSE) は承認済み。新 main の host Release / ASan・UBSan 各14 suitesは成功した。
+Main の新 installer PATH smoke は、現行 installer と旧 approved static binary / materials による独立検証。
+新しい porting core の static artifact / ARM / macOS の proof ではなく、既存 tag の機能にも転記しない。
+旧 Debian / Nix package / portable artifact の成功記録は [VALIDATION](VALIDATION.ja.md) に保持する。
+Immutable v0.3.0 release workflow は結果待ち。他 OS / kernel / 友人端末の成功を先取りしない。
 
 ## 未対応・未検証
 
-- macOS: Darwin の安全な owned-process 管理、app bundle / profile 探索、Keychain、
-  対象 Chrome build の暗号方式、RSS units、signing / notarization と実機検証が必要。
+- macOS: Firefox offline adapter は実装したが native SDK / libc / filesystem での検証は結果待ち。
+  Managed process の安全な owned lifecycle、Keychain / Chrome crypto、browser smoke、Mach-O / signing / notarization は未完了。
 - Linux aarch64: Compiler / library / 実 browser の供給を確認し、native runner で検証する。
   正式 Chrome binary がない組合せは capability を unsupported にする。
 - 実 KWallet5/6 daemon の認可 UI は未検証。合成 API tests と実 Secret Service smoke を区別する。

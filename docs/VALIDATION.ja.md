@@ -5,6 +5,78 @@
 実サイト手動確認の節に限り、ユーザーの明示許可を得て既存 Firefox profile を読み取った。
 実 Cookie/profile、account identity、応答 HTML は repo・検証ログへ保存していない。
 
+## Porting goal・cross-safe build・main PATH 機能の追加検証（2026-12-10）
+
+ユーザーの明示依頼で [GOAL_PORTABILITY](GOAL_PORTABILITY.ja.md) を active goal にした。
+複数 Linux distro / libc / CPU と macOS の環境依存除去・実測が主目標で、README 刷新は副作業。
+以下は最新 host で確認した結果と、まだ完了通知のない gate を分けた記録。過去節は上書きしない。
+
+### Linux host の最新 full regression
+
+| Build | Suites | 実時間 | Private evidence |
+|---|---:|---:|---|
+| Release `build-migration` | 14/14成功 | 190.77秒 | `/tmp/opencode/seshpeek-porting-native-ctest.log` |
+| ASan/UBSan `build-migration-asan` | 14/14成功 | 205.93秒 | `/tmp/opencode/seshpeek-porting-asan-ctest.log` |
+
+Installer57 / release24 / completion-build5 methodsを含め、installer / release の除外なし。
+Linux process harness、branding、platform、CLI / UX、実 shell completion、offline / live protocol /
+Chrome offline / checker guards を実行した。
+これは Linux host の結果であり、新 distro / ARM / native macOS の成功を意味しない。
+以前の Debian13 suites + 計6実 browser/keyring smokes は当時の snapshot として保持し、新 PATH機能の Debian実測に転用しない。
+
+### Cross-safe completion と platform 境界
+
+- `e6fc1e9`: completion3種類を build 時に生成し、install は両名の6 filesを `install(FILES)` で配置する。
+  Install 時 / cross install 時には target executable を起動しない。
+  Fresh native build と private prefix `/tmp/opencode/sp-prefix.eIuRcCmc` の aliases / 6 completion filesを確認した。
+  Helper5 synthetic testsは0.067秒で成功。Version / shell / nonempty output と atomic publish / failed temporary cleanup を検査する。
+- Cross configure は emulator / 同 version host generator / 明示 disable のいずれもない場合に明確な error、
+  `build-porting/seshpeek` を host generator に指定すると成功した。
+  Fake aarch64 system + native compiler を使った policy testであり、ARM code生成・ARM実行の証拠ではない。
+- `0f492d0`: timestamp identity / fd-relative private runtime の POSIX共有部と、Linuxの stat members /
+  RSS KiB / executable / Firefox registry roots を分離した。
+  Browser executable 探索から NixOS固有 path を外し、標準 fallback `/usr/local/bin:/usr/bin:/bin` を維持した。
+- `98d9d3f`: Linux configure で SQLite deserialize、curl WebSocket API、pidfd syscall declarations を compile/link検査。
+  Package名の存在だけで feature対応とは扱わない。Runtime WebSockets / kernel API 成功の証明とは別。
+
+### Experimental Darwin と進行中の対象別 gate
+
+`82eca12` は明示 `BSESS_EXPERIMENTAL_DARWIN=ON` の場合だけ Firefox offline core と Darwin metadata adapter を選ぶ。
+Managed live / Chrome offline / Keychain は profile / runtime / browser / network / keyring操作前に unsupported を返す。
+Linux pidfdを無条件PID signalで代用しない。GIO / Linux lifecycle sources は Darwinに linkしない。
+Unavailable harness の Linux C17/Werror/assert有効 build / 実行と Python syntax は成功した。
+Native Darwin SDKは hostにないため、これらは macOS build / runtime proofではない。
+Native arm64 / Intel workflow `48463761562` は結果待ち。8 Firefox-offline Python tests / metadata harness等の native結果は未確認。
+
+Ubuntu26.04 / Fedora43 / Alpine3.23 の digestを記録する Docker gate は実行中で、まだ成功を記録しない。
+Linux aarch64 の flake / dependency / build gate も別担当が進めており、ARM成功の通知はない。
+Emulation / cross configure / native runner / browser smoke はそれぞれ別の証拠として扱う。
+
+### Main の installer PATH と private native lifecycle
+
+`a98886f` の main installer は PATH bootstrap を追加した。実 shell startup を含む unit testsを実施し、
+上記 full suites の installer57 methodsが成功した。詳細手順と opt-out は [INSTALL](INSTALL.ja.md) を参照する。
+`ba98a26` は release fixtures の HOME / XDG / ZDOTDIR を private temporary scopeに固定し、package検査は `--path none` を使う。
+Inherited `SHELL` があっても main host の実 HOME / startup files を変更しない。
+
+Private evidence `/tmp/opencode/sesh-path-smoke.YM6NpDDn/` の release24 testsは8.109秒で成功。
+現行 installer と旧 approved0.3.0 static binary / materialsを組み合わせ、native install / aliases / help /
+CLI14 → private TEST-ONLY static0.3.1 update → rollback / CLI14 → uninstall → reinstall → uninstall を確認した。
+両 CLI countsは実行時 summaryで検証。Foreign sentinels、stable lock inodeを保持し、rc filesは終了時に元のbytesへ戻った。
+Private HOME / ZDOTDIR 内で Bash を選び、実 `bash --noprofile -ic 'command -v seshpeek'` が prefix/binを解決した。
+Smoke出力 `persistent_shell_path=PASS` を確認した。
+
+この実 binary の hash は旧 approved `a41194536e615853eedd3059a06f8f358fc2ad2c6bda31567e714bd720e85b63`。
+**新 installer機能の独立検証であり、新しい porting core の static artifact成功ではない。**
+TEST-ONLY0.3.1も公開版・次の正式 releaseとして扱わない。
+
+### Immutable tag と公開の境界
+
+v0.3.0 は旧 `bbb2e2f` の immutable tagとして push済みで、main の新 PATH機能・port変更を含めない。
+Release workflow `48455503390` は結果待ちで、release / assets公開の成功はまだ確認していない。
+最後に確認された branch CI の green / approved binary hashは旧 `bbb2e2f` のもので、新 portの成功へ読み替えない。
+README刷新 `6146cb4` と docs同期 `db9a03c` は案内を更新したが、未完了 targetを対応済みにはしない。
+
 ## Remote 移行・uninstall retirement 強化の追加記録（2026-12-09）
 
 以下は完了通知・実測 evidence を集約した最新状態。過去節の旧名・counts・途中状態は変更しない。
