@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "bsess_tui.h"
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -49,7 +50,9 @@ static void text_n(tui_line *line, const char *s, size_t maximum)
         bool control = cp < 0x20 || (cp >= 0x7f && cp <= 0x9f) || cp == 0x061c ||
                        (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x2028 && cp <= 0x202e) ||
                        (cp >= 0x2060 && cp <= 0x206f) || cp == 0xfeff;
-        int width = valid && !control ? wcwidth((wchar_t)cp) : -1;
+        /* musl wcwidth accepts Unicode even in the single-byte C locale. */
+        bool encodable = cp < 0x80 || MB_CUR_MAX > 1;
+        int width = valid && !control && encodable ? wcwidth((wchar_t)cp) : -1;
         /* Zero-width marks are visible escapes, so they cannot alter UI chrome. */
         if (!valid || control || width <= 0) {
             char escaped[16];

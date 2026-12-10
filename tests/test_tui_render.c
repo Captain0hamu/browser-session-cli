@@ -273,6 +273,7 @@ int main(void)
     view.screen = BS_TUI_RESULT;
     s = render(&view);
     assert(strstr(s, "\\u754c\\u0301"));
+    assert(!strstr(s, "\xe7\x95\x8c") && !strstr(s, "\xcc\x81"));
     bounded(s, 80, 24, false);
     free(s);
     view.columns = 1000;
