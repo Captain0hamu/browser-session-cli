@@ -134,21 +134,31 @@ class Terminal:
         self.split_trace = {"writes_ms": [], "pending_bytes": [], "waits_ms": [],
                             "interval_ms": interval * 1000}
         started = time.monotonic()
+        written_at = []
 
         def write(fragment):
             os.write(self.master, fragment)
-            self.split_trace["writes_ms"].append(round((time.monotonic() - started) * 1000, 3))
+            written_at.append(time.monotonic())
+            self.split_trace["writes_ms"].append(round((written_at[-1] - started) * 1000, 3))
             pending = fcntl.ioctl(self.slave, termios.FIONREAD, struct.pack("i", 0))
             self.split_trace["pending_bytes"].append(struct.unpack("i", pending)[0])
 
         write(b"\x1b")
         for fragment in (prefix, final):
-            # Drain redraws, but do not let an early redraw shorten the intended
-            # fragment interval. The test exercises the inter-byte timeout.
-            deadline = time.monotonic() + interval
-            while time.monotonic() < deadline:
-                self.read(deadline - time.monotonic())
+            # Do not pace input with PTY select: Darwin can oversleep its timeout.
+            # Sleep can also overshoot, so verify actual, unrounded write gaps.
+            deadline = written_at[-1] + interval
+            while (remaining := deadline - time.monotonic()) > 0:
+                time.sleep(remaining)
             write(fragment)
+        gaps = [after - before for before, after in zip(written_at, written_at[1:])]
+        if any(gap >= 0.15 for gap in gaps):
+            raise AssertionError("Split-arrow harness timing exceeded the 150 ms input deadline: "
+                                 + json.dumps({"writes_ms": self.split_trace["writes_ms"],
+                                               "gaps_ms": [gap * 1000 for gap in gaps]}))
+        # Drain only after all fragments are sent, without a blocking wait that
+        # could perturb the next write. expect() handles any later redraws.
+        self.read(0)
 
     def finish(self, code):
         deadline = time.monotonic() + 5
