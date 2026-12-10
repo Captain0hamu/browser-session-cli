@@ -16,9 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='release-', dir='/tmp/opencode' if Path('/tmp/opencode').is_dir() else None)
+        self.temp = tempfile.TemporaryDirectory(prefix='release-')
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
+        home = self.base / 'home'
+        home.mkdir(mode=0o700)
+        self.env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / 'config'),
+                        XDG_DATA_HOME=str(home / 'data'), XDG_CACHE_HOME=str(home / 'cache'),
+                        ZDOTDIR=str(home))
         self.project = self.base / 'project'
         (self.project / 'tools').mkdir(parents=True)
         for name in ('install.sh.in', 'tools/build-release.py', 'LICENSE'):
@@ -80,7 +85,8 @@ class ReleaseTests(unittest.TestCase):
         (self.materials / 'SHA256SUMS').write_text('\n'.join(lines) + '\n')
 
     def run_tool(self, *args, ok=True):
-        result = subprocess.run([shutil.which('python3'), str(self.tool), *map(str, args)], text=True, capture_output=True)
+        result = subprocess.run([shutil.which('python3'), str(self.tool), *map(str, args)],
+                                env=self.env, text=True, capture_output=True)
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
@@ -124,10 +130,13 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(all(member.mtime == 0 and member.uid == 0 for member in archive))
         prefix = self.base / 'installed'
         result = subprocess.run(['/bin/sh', str(self.output / 'install.sh'), '--prefix', str(prefix),
-                                 '--artifact-dir', str(self.output)], capture_output=True, text=True)
+                                 '--artifact-dir', str(self.output), '--path', 'none'],
+                                env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual('seshpeek 0.3.0\n', subprocess.check_output([str(prefix / 'bin/seshpeek')], text=True))
-        result = subprocess.run(['/bin/sh', str(self.output / 'install.sh'), '--prefix', str(prefix), '--uninstall'], capture_output=True, text=True)
+        result = subprocess.run(['/bin/sh', str(self.output / 'install.sh'), '--prefix', str(prefix),
+                                 '--uninstall', '--path', 'none'], env=self.env,
+                                capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_reproducible_packaging(self):

@@ -43,6 +43,14 @@ def main():
                    XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), TMPDIR=str(root / "tmp"),
                    DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "no-bus"))
+        bash = shutil.which("bash")
+        if not bash:
+            raise RuntimeError("Bash is required for the native PATH smoke")
+        env.update(SHELL=bash, ZDOTDIR=str(root / "home"))
+        startup_files = {root / "home" / name: "# SYNTHETIC existing startup file\n"
+                         for name in (".bashrc", ".profile")}
+        for path, text in startup_files.items():
+            path.write_text(text)
         cli_counts = []
 
         def run(*command):
@@ -74,6 +82,8 @@ def main():
             sentinel.write_text("SYNTHETIC UNOWNED FILE\n")
         install("--artifact-dir", assets)
         check_version(version)
+        resolved = run(bash, "--noprofile", "-ic", "command -v seshpeek").strip()
+        assert resolved == str(prefix / "bin" / name)
         run(prefix / "bin" / name, "--help")
         run("python3", ROOT / "tests" / "test_cli.py", prefix / "bin" / name)
         fixture = root / "fixture"
@@ -107,11 +117,13 @@ def main():
         assert (stable_lock.stat().st_dev, stable_lock.stat().st_ino) == lock_identity
         for sentinel in sentinels:
             assert sentinel.read_text() == "SYNTHETIC UNOWNED FILE\n"
+        for path, text in startup_files.items():
+            assert path.read_text() == text
         assert len(cli_counts) == 2 and cli_counts[0] == cli_counts[1] and cli_counts[0] > 0
         print(json.dumps({"native_install": "PASS", "aliases": "PASS", "cli_tests_each": cli_counts[0],
                           "test_only_native_upgrade": "PASS", "rollback": "PASS",
-                          "owned_uninstall": "PASS", "foreign_files_preserved": "PASS",
-                          "reinstall_with_stable_lock": "PASS"}))
+                           "owned_uninstall": "PASS", "foreign_files_preserved": "PASS",
+                          "reinstall_with_stable_lock": "PASS", "persistent_shell_path": "PASS"}))
 
 
 if __name__ == "__main__":
