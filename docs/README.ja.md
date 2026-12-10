@@ -7,7 +7,9 @@ P1 の用途別 CLI / help / terminal UX は実装し、今回の回帰 gate を
 
 ## Active loop
 
-**[GOAL_REMAINING.ja.md](GOAL_REMAINING.ja.md) が追加依頼後の active goal。**
+**[GOAL_PORTABILITY.ja.md](GOAL_PORTABILITY.ja.md) が2026-12-10の追加依頼後の active goal。**
+複数 Linux distro / CPU architecture と macOS の移植性改善が主目標。README 刷新は副作業。
+[GOAL_REMAINING.ja.md](GOAL_REMAINING.ja.md) は先行する Linux x86_64 配布 goal の記録。
 P2 → P3 → P4 → P5 の gate を順に検証する。P1 の互換性・既存差分は維持する。
 本体 MIT と正式名は決定済み。P3 material の技術 gate、P4 local 移行回帰は通過。
 P5 installer43 / release24の個別試験と stable-lock uninstall / reinstall の native lifecycle は通過。

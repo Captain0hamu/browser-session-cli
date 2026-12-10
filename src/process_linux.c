@@ -59,7 +59,7 @@ char *bs_process_executable_path(const char *binary)
         return NULL;
     }
     const char *path = getenv("PATH");
-    char *paths = strdup(path ? path : "/run/current-system/sw/bin:/usr/bin:/bin");
+    char *paths = strdup(path ? path : "/usr/local/bin:/usr/bin:/bin");
     if (!paths)
         return NULL;
     char *save = NULL, *found = NULL;
