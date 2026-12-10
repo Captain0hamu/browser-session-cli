@@ -42,6 +42,9 @@ typedef struct {
     const char *help;
 } bs_optdef;
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 3, 4)))
+#endif
 void bs_fail(bs_error *e, int code, const char *fmt, ...);
 double bs_now(void);
 bool bs_url_parse(const char *url, bs_url *parts, bs_error *e);
