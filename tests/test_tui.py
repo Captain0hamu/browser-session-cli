@@ -29,12 +29,20 @@ SECRETS = (b"TEST-SESSION-ONLY", b"TEST-CSRF-ONLY", b"TEST-AUTH-ONLY",
 FRAME = b"\x1b[H\x1b[2J"
 
 
+def terminal_attributes(descriptor):
+    # Darwin sets PENDIN when ICANON is restored, even for an empty input queue.
+    # FIONREAD runs the kernel's pending-input processing without consuming data;
+    # compare every termios field after that, rather than masking flag changes.
+    fcntl.ioctl(descriptor, termios.FIONREAD, struct.pack("i", 0))
+    return termios.tcgetattr(descriptor)
+
+
 class Terminal:
     """Own one process and retain a slave descriptor to verify exact restoration."""
 
     def __init__(self, command, env, rows=100, columns=180):
         self.master, self.slave = pty.openpty()
-        self.saved = termios.tcgetattr(self.slave)
+        self.saved = terminal_attributes(self.slave)
         self.resize(rows, columns, notify=False)
         self.raw = bytearray()
         self.total = 0
@@ -92,13 +100,15 @@ class Terminal:
         self.raw.clear()
         os.write(self.master, keys)
 
-    def split_arrow(self, final):
+    def split_arrow(self, final, interval=0.015, prefix=b"["):
         self.send(b"\x1b")
-        # Let the application consume each fragment without a sleep-based race.
-        self.read(0.015)
-        os.write(self.master, b"[")
-        self.read(0.015)
-        os.write(self.master, final)
+        for fragment in (prefix, final):
+            # Drain redraws, but do not let an early redraw shorten the intended
+            # fragment interval. The test exercises the inter-byte timeout.
+            deadline = time.monotonic() + interval
+            while time.monotonic() < deadline:
+                self.read(deadline - time.monotonic())
+            os.write(self.master, fragment)
 
     def finish(self, code):
         deadline = time.monotonic() + 5
@@ -110,8 +120,13 @@ class Terminal:
             self.read(0)
         if self.process.returncode != code:
             raise AssertionError("Unexpected TUI exit status: " + str(self.process.returncode))
-        if termios.tcgetattr(self.slave) != self.saved:
-            raise AssertionError("TUI did not restore the original terminal attributes")
+        restored = terminal_attributes(self.slave)
+        if restored != self.saved:
+            names = ("iflag", "oflag", "cflag", "lflag", "ispeed", "ospeed", "cc")
+            changed = [name for name, before, after in zip(names, self.saved, restored)
+                       if before != after]
+            raise AssertionError("TUI did not restore the original terminal attributes: "
+                                 + ", ".join(changed))
 
     def close(self):
         if self.process.poll() is None:
@@ -269,6 +284,47 @@ class TUI(unittest.TestCase):
             self.tabs(t)
         t.send(b"q")
         t.finish(0)
+
+    def test_split_arrows_use_inter_byte_not_whole_sequence_deadline(self):
+        t = self.start(explicit=False)
+        t.ready("Choose a browser")
+        # Each gap is below 150 ms, but the complete sequence takes over 150 ms.
+        # Cover both CSI and application-cursor (SS3) arrow sequences.
+        for prefix in (b"[", b"O"):
+            t.split_arrow(b"B", interval=0.1, prefix=prefix)
+            t.expect(lambda s: re.search(r"> [^\r\n]*Google Chrome", s),
+                     "delayed split Down arrow")
+            t.split_arrow(b"A", interval=0.1, prefix=prefix)
+            t.expect(lambda s: re.search(r"> [^\r\n]*Firefox", s),
+                     "delayed split Up arrow")
+        t.send(b"q")
+        t.finish(0)
+
+    def test_termios_round_trip_settles_kernel_pending_input(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        saved = terminal_attributes(slave)
+        raw = saved.copy()
+        raw[6] = saved[6].copy()
+        raw[3] &= ~(termios.ICANON | termios.ECHO | termios.ISIG | termios.IEXTEN)
+        raw[0] &= ~(termios.IXON | termios.ICRNL)
+        raw[6][termios.VMIN] = raw[6][termios.VTIME] = 0
+        try:
+            termios.tcsetattr(slave, termios.TCSANOW, raw)
+        finally:
+            termios.tcsetattr(slave, termios.TCSANOW, saved)
+        immediate = termios.tcgetattr(slave)
+        if immediate != saved:
+            # Record only terminal flags, never captured TUI/profile output.
+            deltas = [name + "=" + hex(before ^ after)
+                      for name, before, after in zip(
+                          ("iflag", "oflag", "cflag", "lflag"), saved[:4], immediate[:4])
+                      if before != after]
+            print("Kernel termios round-trip flag deltas before FIONREAD: "
+                  + ", ".join(deltas), flush=True)
+        self.assertEqual(terminal_attributes(slave), saved,
+                         "Kernel-only termios round trip changed terminal attributes")
 
     def test_metadata_details_do_not_require_cookie_database(self):
         (self.profile / "cookies.sqlite").rename(self.profile / "cookies.unavailable")

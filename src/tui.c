@@ -704,10 +704,12 @@ static void input_byte(tui_state *state, unsigned char value)
     if (state->escape) {
         if (state->escape == 1 && (value == '[' || value == 'O')) {
             state->escape = 2;
+            state->escape_until = bs_now() + 0.15;
             return;
         }
         if (state->escape == 2 && (value == '5' || value == '6')) {
             state->escape = value == '5' ? 3 : 4;
+            state->escape_until = bs_now() + 0.15;
             return;
         }
         if ((state->escape == 3 || state->escape == 4) && value == '~') {
@@ -878,10 +880,6 @@ int bs_tui_run(const bs_options *options, bs_error *error)
             state.dirty = true;
         }
         update_job(&state);
-        if (state.escape && bs_now() >= state.escape_until) {
-            state.escape = 0;
-            key(&state, 27);
-        }
         if (state.dirty)
             draw(&state);
         if (ferror(stdout)) {
@@ -916,14 +914,24 @@ int bs_tui_run(const bs_options *options, bs_error *error)
             for (ssize_t i = 0; i < count && !state.quit; ++i)
                 input_byte(&state, bytes[i]);
         }
+        /* Consume queued fragments before expiring Escape, including after a
+         * scheduler delay. The deadline measures silence between fragments. */
+        if (state.escape && bs_now() >= state.escape_until) {
+            state.escape = 0;
+            key(&state, 27);
+        }
     }
     /* Restore the user's terminal before bounded backend cancellation. */
     if (state.view.color)
         fputs("\033[0m", stdout);
     fputs("\033[?7h\033[?25h\033[?1049l", stdout);
     fflush(stdout);
-    while (tcsetattr(STDIN_FILENO, TCSANOW, &saved) < 0 && errno == EINTR) {
-    }
+    int restored;
+    do {
+        restored = tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+    } while (restored < 0 && errno == EINTR);
+    if (restored < 0)
+        bs_fail(error, BS_IO, "Cannot restore terminal input mode");
     cancel_job(&state);
 restore_signals:
     signal_writer = -1;
