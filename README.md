@@ -202,7 +202,6 @@ ctest --test-dir build --output-on-failure
 | [Native build](docs/BUILDING.ja.md) | Distro 別依存導入・source install・任意の Nix |
 | [Validation](docs/VALIDATION.ja.md) / [Benchmark](docs/BENCHMARK.ja.md) | 実測と再現手順 |
 | [Design](docs/DESIGN.ja.md) / [Roadmap](docs/ROADMAP.ja.md) | Architecture と段階ごとの gate |
-| [Security](SECURITY.md) | 秘密情報を含めない脆弱性報告 |
 
 本体は [MIT](LICENSE)。Static dependencies の license / notices / source / relink 条件は別です。
 [Third-party policy](docs/THIRD_PARTY.ja.md) を参照してください。

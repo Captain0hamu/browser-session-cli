@@ -54,7 +54,6 @@ Native ARM / ARM実 browser、macOS managed live / Chrome / Keychain / packaging
 | [MIGRATION](MIGRATION.ja.md) | P4 の正式名・旧名互換・環境変数・runtime・KWallet 認可 |
 | [INSTALL](INSTALL.ja.md) | Local assets、installer 要件、transaction / rollback / uninstall、明示 native smoke |
 | [THIRD_PARTY](THIRD_PARTY.ja.md) | 本体 MIT と依存 notices / source / relink 材料の配布方針 |
-| [SECURITY](../SECURITY.md) | 秘密を含めない脆弱性報告の案内 |
 | [CHROME_OFFLINE](CHROME_OFFLINE.ja.md) | 現行 provider / ciphertext の根拠と再現 |
 | [BENCHMARK](BENCHMARK.ja.md) | 合成 fixture による性能計測手順 |
 
