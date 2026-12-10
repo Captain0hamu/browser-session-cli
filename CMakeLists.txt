@@ -47,7 +47,7 @@ int main(void) { size_t n = 0; const struct curl_ws_frame *meta = 0;
   curl_ws_recv(0, 0, 0, &n, &meta); return (int)curl_ws_send(0, 0, 0, &n, 0, CURLWS_TEXT); }"
   BSESS_HAS_CURL_WEBSOCKET_API)
 if(NOT BSESS_HAS_CURL_WEBSOCKET_API)
-  message(FATAL_ERROR "libcurl headers/library must provide the WebSocket API (curl_ws_recv/curl_ws_send); see docs/BUILDING.ja.md")
+  message(FATAL_ERROR "libcurl headers/library must provide the WebSocket API (curl_ws_recv/curl_ws_send); see README.md")
 endif()
 # These are API/link checks, not proof of runtime WebSocket or kernel support.
 check_c_source_compiles("#include <sys/syscall.h>
@@ -65,20 +65,26 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/auth-patterns.json" BSESS_PATTERN_HE
 string(REGEX REPLACE "(..)" "0x\\1," BSESS_PATTERN_BYTES "${BSESS_PATTERN_HEX}")
 configure_file(cmake/default_patterns.h.in generated/default_patterns.h @ONLY)
 option(BSESS_SANITIZE "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
-add_executable(${BS_RELEASE_NAME} src/main.c src/ux.c src/render.c ${BSESS_PLATFORM_SOURCES} ${BSESS_BACKEND_SOURCES} src/util.c src/offline.c src/completion.c src/session.c)
+add_executable(${BS_RELEASE_NAME} src/main.c src/ux.c src/render.c src/tui.c src/tui_render.c ${BSESS_PLATFORM_SOURCES} ${BSESS_BACKEND_SOURCES} src/util.c src/offline.c src/completion.c src/session.c)
 target_include_directories(${BS_RELEASE_NAME} PRIVATE include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(${BS_RELEASE_NAME} PRIVATE PkgConfig::DEPS)
 target_compile_definitions(${BS_RELEASE_NAME} PRIVATE ${BSESS_PLATFORM_DEFINE})
 target_compile_options(${BS_RELEASE_NAME} PRIVATE -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Wconversion)
-add_custom_command(TARGET ${BS_RELEASE_NAME} POST_BUILD
-  COMMAND "${CMAKE_COMMAND}" "-DLINK_DIRECTORY=$<TARGET_FILE_DIR:${BS_RELEASE_NAME}>"
-    "-DCANONICAL_NAME=${BS_RELEASE_NAME}" "-DLEGACY_NAME=${BS_RELEASE_LEGACY}"
-    -P "${CMAKE_SOURCE_DIR}/cmake/legacy_link.cmake")
-add_custom_target(${BS_RELEASE_LEGACY}
-  COMMAND "${CMAKE_COMMAND}" "-DLINK_DIRECTORY=$<TARGET_FILE_DIR:${BS_RELEASE_NAME}>"
-    "-DCANONICAL_NAME=${BS_RELEASE_NAME}" "-DLEGACY_NAME=${BS_RELEASE_LEGACY}"
-    -P "${CMAKE_SOURCE_DIR}/cmake/legacy_link.cmake"
-  DEPENDS ${BS_RELEASE_NAME})
+set(BSESS_ENTRY_ALIASES ${BS_RELEASE_LEGACY})
+if(BS_RELEASE_TUI)
+  list(APPEND BSESS_ENTRY_ALIASES ${BS_RELEASE_TUI})
+endif()
+foreach(entrypoint ${BSESS_ENTRY_ALIASES})
+  add_custom_command(TARGET ${BS_RELEASE_NAME} POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-DLINK_DIRECTORY=$<TARGET_FILE_DIR:${BS_RELEASE_NAME}>"
+      "-DCANONICAL_NAME=${BS_RELEASE_NAME}" "-DLEGACY_NAME=${entrypoint}"
+      -P "${CMAKE_SOURCE_DIR}/cmake/legacy_link.cmake")
+  add_custom_target(${entrypoint}
+    COMMAND "${CMAKE_COMMAND}" "-DLINK_DIRECTORY=$<TARGET_FILE_DIR:${BS_RELEASE_NAME}>"
+      "-DCANONICAL_NAME=${BS_RELEASE_NAME}" "-DLEGACY_NAME=${entrypoint}"
+      -P "${CMAKE_SOURCE_DIR}/cmake/legacy_link.cmake"
+    DEPENDS ${BS_RELEASE_NAME})
+endforeach()
 if(BSESS_PORTABLE_MATERIALS)
   if(NOT BSESS_STATIC_LINK OR BSESS_SANITIZE)
     message(FATAL_ERROR "Portable materials require static linking without sanitizers")
@@ -101,12 +107,14 @@ if(IS_ABSOLUTE "${CMAKE_INSTALL_BINDIR}")
 else()
   set(BSESS_INSTALL_BIN "\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}")
 endif()
-install(CODE "
+foreach(entrypoint ${BSESS_ENTRY_ALIASES})
+ install(CODE "
   set(LINK_DIRECTORY \"\$ENV{DESTDIR}${BSESS_INSTALL_BIN}\")
   set(CANONICAL_NAME \"${BS_RELEASE_NAME}\")
-  set(LEGACY_NAME \"${BS_RELEASE_LEGACY}\")
+  set(LEGACY_NAME \"${entrypoint}\")
   include(\"${CMAKE_SOURCE_DIR}/cmake/legacy_link.cmake\")
 ")
+endforeach()
 install(DIRECTORY data/ DESTINATION ${CMAKE_INSTALL_DATADIR}/${BS_RELEASE_NAME})
 option(BSESS_INSTALL_COMPLETIONS "Generate and install shell completions" ON)
 set(BSESS_COMPLETION_EXECUTABLE "" CACHE FILEPATH "Native completion generator built from this source/version (for cross builds)")
@@ -137,7 +145,7 @@ if(BSESS_INSTALL_COMPLETIONS)
     DEPENDS ${completion_dependency} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_completion.cmake"
     VERBATIM)
   list(APPEND completion_outputs "${completion_output}")
- foreach(entrypoint ${BS_RELEASE_NAME} ${BS_RELEASE_LEGACY})
+  foreach(entrypoint ${BS_RELEASE_NAME} ${BSESS_ENTRY_ALIASES})
   if(shell STREQUAL "bash")
     set(completion_dir "${CMAKE_INSTALL_DATADIR}/bash-completion/completions")
     set(completion_name ${entrypoint})
@@ -154,6 +162,15 @@ if(BSESS_INSTALL_COMPLETIONS)
  add_custom_target(shell-completions ALL DEPENDS ${completion_outputs})
 endif()
 if(BUILD_TESTING)
+  add_executable(test-tui-render tests/test_tui_render.c src/tui_render.c)
+  target_include_directories(test-tui-render PRIVATE include)
+  target_link_libraries(test-tui-render PRIVATE PkgConfig::DEPS)
+  target_compile_options(test-tui-render PRIVATE -Wall -Wextra -Wpedantic -Wformat=2 -Wshadow -Wconversion -UNDEBUG)
+  if(BSESS_SANITIZE)
+    target_compile_options(test-tui-render PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    target_link_options(test-tui-render PRIVATE -fsanitize=address,undefined)
+  endif()
+  add_test(NAME tui-render COMMAND test-tui-render)
  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(test-process tests/test_process.c src/process_linux.c ${BSESS_PLATFORM_SOURCES} src/util.c)
   target_include_directories(test-process PRIVATE include)
@@ -172,6 +189,8 @@ if(BUILD_TESTING)
   endif()
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_test(NAME completion-build COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_completion_build.py)
+  add_test(NAME tui COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_tui.py $<TARGET_FILE:${BS_RELEASE_NAME}>)
+  set_tests_properties(tui PROPERTIES TIMEOUT 90)
  if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   add_executable(test-darwin-metadata tests/test_darwin_metadata.c src/platform_darwin_metadata.c)
   add_executable(test-unavailable tests/test_unavailable.c src/live_unavailable.c src/chrome_unavailable.c src/key_store_unavailable.c)

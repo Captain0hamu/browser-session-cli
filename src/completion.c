@@ -40,7 +40,7 @@ static const bs_optdef options[] = {
     {"help", 'h', false, NULL, "Show help"},
     {"version", 'v', false, NULL, "Show the version"}};
 
-typedef enum { ROOT, BROWSER, LAUNCH, STOP, COMPLETION, OTHER } command_state;
+typedef enum { ROOT, BROWSER, LAUNCH, STOP, COMPLETION, TUI, OTHER } command_state;
 
 typedef struct {
     const char *name;
@@ -51,7 +51,20 @@ static const command_def commands[] = {
     {"profiles", ROOT, OTHER},  {"tabs", ROOT, OTHER},       {"urls", ROOT, OTHER},
     {"session", ROOT, OTHER},   {"cookies", ROOT, OTHER},    {"extract", ROOT, OTHER},
     {"help", ROOT, ROOT},       {"doctor", ROOT, OTHER},     {"completion", ROOT, COMPLETION},
-    {"browser", ROOT, BROWSER}, {"launch", BROWSER, LAUNCH}, {"stop", BROWSER, STOP}};
+    {"browser", ROOT, BROWSER}, {"launch", BROWSER, LAUNCH}, {"stop", BROWSER, STOP},
+    {"tui", ROOT, TUI}};
+
+static bool tui_option(const bs_optdef *definition)
+{
+    static const char *const allowed[] = {"browser",  "profile",   "instance",   "backend",
+                                          "tab",      "url",       "context",    "top-level-site",
+                                          "patterns", "key-store", "timeout-ms", "color",
+                                          "redact",   "help",      "version"};
+    for (size_t i = 0; i < sizeof allowed / sizeof allowed[0]; ++i)
+        if (!strcmp(definition->name, allowed[i]))
+            return true;
+    return false;
+}
 
 const bs_optdef *bs_option_registry(size_t *count)
 {
@@ -313,14 +326,15 @@ int bs_complete_words(int argc, char **argv, FILE *out, bs_error *e)
         state = next;
     }
     if (pending) {
-        option_values(out, pending, current, "", 0);
+        if (state != TUI || tui_option(pending))
+            option_values(out, pending, current, "", 0);
         return output_status(out, e);
     }
     if (starts_with(current, "--")) {
         const char *equal = strchr(current + 2, '=');
         if (equal) {
             const bs_optdef *opt = long_option(current + 2, (size_t)(equal - current - 2));
-            if (opt && opt->argument)
+            if (opt && opt->argument && (state != TUI || tui_option(opt)))
                 option_values(out, opt, equal + 1, current, (size_t)(equal - current + 1));
             return output_status(out, e);
         }
@@ -337,6 +351,8 @@ int bs_complete_words(int argc, char **argv, FILE *out, bs_error *e)
     }
     if (!current[0] || current[0] == '-') {
         for (size_t i = 0; i < sizeof(options) / sizeof(options[0]); ++i) {
+            if (state == TUI && !tui_option(&options[i]))
+                continue;
             char name[64];
             (void)snprintf(name, sizeof(name), "--%s", options[i].name);
             if (starts_with(name, current))
@@ -436,7 +452,7 @@ static const char bash_script[] =
     "        COMPREPLY+=(\"$word\")\n"
     "    done\n"
     "}\n"
-    "complete -F _bsess_complete " BS_APP_NAME " " BS_LEGACY_NAME "\n";
+    "complete -F _bsess_complete " BS_APP_NAME " " BS_LEGACY_NAME " " BS_TUI_NAME "\n";
 
 static const char zsh_script[] =
     "# Install: source <(" BS_APP_NAME " completion zsh)\n"
@@ -458,7 +474,7 @@ static const char zsh_script[] =
     "        compadd -a candidates\n"
     "    fi\n"
     "}\n"
-    "compdef _bsess_complete " BS_APP_NAME " " BS_LEGACY_NAME "\n";
+    "compdef _bsess_complete " BS_APP_NAME " " BS_LEGACY_NAME " " BS_TUI_NAME "\n";
 
 static const char fish_script[] =
     "# Install: " BS_APP_NAME " completion fish | source\n"
@@ -476,7 +492,11 @@ static const char fish_script[] =
     "complete -c bsess -e\n"
     "complete -c bsess -f -a '(__bsess_complete)'\n"
     "complete -c " BS_APP_NAME " -e\n"
-    "complete -c " BS_APP_NAME " -f -a '(__bsess_complete)'\n";
+    "complete -c " BS_APP_NAME " -f -a '(__bsess_complete)'\n"
+    "if test -n '" BS_TUI_NAME "'\n"
+    "    complete -c '" BS_TUI_NAME "' -e\n"
+    "    complete -c '" BS_TUI_NAME "' -f -a '(__bsess_complete)'\n"
+    "end\n";
 
 int bs_completion(const char *shell, FILE *out, bs_error *e)
 {

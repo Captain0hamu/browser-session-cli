@@ -66,6 +66,18 @@ class Branding(unittest.TestCase):
             self.run_cli(*flags, env=dict(self.env, **{canonical: value,
                 "BSESS_PATTERNS": str(rules)}), code=3)
 
+    def test_dedicated_tui_entry_and_completion_context(self):
+        entry = BINARY.parent / RELEASE["tui_name"]
+        self.assertTrue(entry.is_file())
+        self.assertIn("Usage: " + RELEASE["tui_name"], self.run_cli("--help", binary=entry))
+        self.assertEqual(self.run_cli("--version", binary=entry),
+                         RELEASE["name"] + " " + RELEASE["version"] + "\n")
+        for flags in (("__complete",), ("__complete", "--")):
+            candidates = set(self.run_cli(*flags, binary=entry).splitlines())
+            self.assertIn("--profile", candidates)
+            self.assertNotIn("--json", candidates)
+            self.assertNotIn("--headless", candidates)
+
     def test_new_and_legacy_share_safe_runtime_and_schema(self):
         tabs = json.loads(self.run_cli("tabs", "--profile", str(self.profile), "--json"))
         self.assertTrue((self.runtime / RELEASE["runtime_namespace"] / "tab-refs.json").is_file())
@@ -106,6 +118,8 @@ class Branding(unittest.TestCase):
         for filename in ("sync_brand.cmake", "brand.h.in"):
             shutil.copy2(root / "cmake" / filename, project / "cmake" / filename)
         cases = ({"schema_version": 2}, {"schema_version": "1"}, {"name": "../../outside"},
+                 {"tui_name": RELEASE["name"]}, {"tui_name": RELEASE["legacy_name"]},
+                 {"tui_name": "../outside"},
                  {"legacy_name": RELEASE["name"]}, {"env_prefix": "lowercase"},
                  {"runtime_namespace": "../runtime"}, {"version": "latest"},
                  {"repository": "not/a/repository"}, {"supported_targets": ["darwin-arm64"]},

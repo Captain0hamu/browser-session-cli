@@ -30,7 +30,7 @@ FLAGS = {
 }
 SHORT = {"-f", "-a", "-c", "-s", "-b", "-h", "-v"}
 ROOT = {"profiles", "tabs", "urls", "session", "cookies", "extract", "help",
-        "doctor", "completion", "browser"}
+        "doctor", "completion", "browser", "tui"}
 
 
 class CompletionTests(unittest.TestCase):
@@ -214,6 +214,12 @@ class CompletionTests(unittest.TestCase):
         result = set(self.candidates(""))
         self.assertEqual(result, {"--" + name for name in FLAGS} | SHORT | ROOT)
         self.assertEqual(set(self.candidates("--")), {"--" + name for name in FLAGS})
+
+    def test_tui_scope_options_exclude_machine_and_launch_flags(self):
+        candidates = set(self.candidates("tui", "--"))
+        self.assertTrue({"--browser", "--profile", "--instance", "--color"}.issubset(candidates))
+        self.assertTrue({"--json", "--format", "--output", "--headless", "--pick"}.isdisjoint(candidates))
+        self.assertEqual(self.candidates("tui", "--format", ""), [])
         self.assertEqual(self.candidates("--time"), ["--timeout-ms"])
         self.assertEqual(self.candidates("bro"), ["browser"])
         for path in self.scripts.values():

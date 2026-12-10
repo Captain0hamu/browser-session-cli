@@ -1,5 +1,6 @@
 #include "bsess.h"
 #include "bsess_platform.h"
+#include "bsess_tui.h"
 #include <ctype.h>
 #include <curl/curl.h>
 #include <dirent.h>
@@ -16,6 +17,25 @@
 
 static void help(FILE *f, const char *cmd)
 {
+    if (cmd && !strcmp(cmd, "tui")) {
+        fputs(BS_TUI_NAME
+              " " BSESS_VERSION " - native terminal interface for " BS_APP_NAME "\n"
+              "Usage: " BS_TUI_NAME " [--browser firefox|chrome] [scope options]\n"
+              "       " BS_APP_NAME " tui [scope options] (compatibility entry)\n\n"
+              "Browser -> scope -> extraction item; --profile/--instance preselects a scope.\n"
+              "Requires TTY stdin/stdout and a non-dumb TERM.\n"
+              "Scope: --profile, --instance, --backend, --tab or --url, --context,\n"
+              "       --top-level-site, --patterns, --key-store, --timeout-ms, --color.\n"
+              "h/Left back; j/Down down; k/Up up; l/Right/Enter select.\n"
+              "b browser; e items; s session; c cookies; v reveal/redact; r refresh; ? help; q "
+              "quit.\n"
+              "Values start redacted. --redact locks redaction; v cannot override it.\n"
+              "[/] scroll long result lines horizontally; 0 resets the horizontal position.\n"
+              "No implicit browser launch or result saving.\n"
+              "Optional Nerd Font eye: SESHPEEK_TUI_NERD_FONT=1 (ASCII by default).\n",
+              f);
+        return;
+    }
     fputs(BS_APP_NAME
           " " BSESS_VERSION " - scoped browser session inspection\n"
           "Usage: " BS_APP_NAME " tabs | urls | session URL | cookies URL [options]\n"
@@ -26,7 +46,9 @@ static void help(FILE *f, const char *cmd)
           " extract -b firefox|chrome (--tab ID|--url URL) (-f|-a) [-c] [-s]\n"
           "       " BS_APP_NAME " browser launch firefox|chrome --temporary [--headless]\n"
           "       " BS_APP_NAME " browser stop --instance ID [-b firefox|chrome]\n"
-          "       " BS_APP_NAME " completion bash|zsh|fish\n\n"
+          "       " BS_APP_NAME " completion bash|zsh|fish\n"
+          "       " BS_TUI_NAME " [--profile ID_OR_PATH | --instance ID] (TUI)\n"
+          "       " BS_APP_NAME " tui [scope options] (compatibility entry)\n\n"
           "Purpose-command default: Firefox; a unique default/profile is selected automatically.\n"
           "Explicit --instance uses its verified managed browser; never launches implicitly.\n"
           "tabs lists saved/live metadata; urls prints complete URLs, one per line.\n"
@@ -470,6 +492,10 @@ static bool live_backend(const bs_options *o)
 }
 int main(int argc, char **argv)
 {
+    const char *entry = argc > 0 && argv[0] ? strrchr(argv[0], '/') : NULL;
+    entry = entry ? entry + 1 : argc > 0 && argv[0] ? argv[0] : BS_APP_NAME;
+    bool tui_entry = BS_TUI_NAME[0] && !strcmp(entry, BS_TUI_NAME);
+    char **entry_arguments = NULL;
     signal(SIGPIPE, SIG_IGN);
     if (curl_global_init(CURL_GLOBAL_DEFAULT)) {
         fputs(BS_APP_NAME ": curl initialization failed\n", stderr);
@@ -482,13 +508,41 @@ int main(int argc, char **argv)
     char *browser = NULL, *selected_tab = NULL;
     double start = bs_now(), profile_ms = 0, tabs_ms = 0, cookies_ms = 0, classify_ms = 0;
     int pos = 0, rc = 0;
-    if (argc == 1) {
+    if (argc == 1 && !tui_entry) {
         help(stdout, NULL);
         goto done;
     }
-    if (!strcmp(argv[1], "__complete")) {
-        rc = bs_complete_words(argc - 2, argv + 2, stdout, &e);
+    if (argc > 1 && !strcmp(argv[1], "__complete")) {
+        if (tui_entry) {
+            int words = argc > 2 ? argc - 1 : 2;
+            entry_arguments = calloc((size_t)words + 1, sizeof *entry_arguments);
+            if (!entry_arguments) {
+                bs_fail(&e, BS_IO, "Cannot allocate TUI completion context");
+                goto error;
+            }
+            entry_arguments[0] = "tui";
+            if (argc > 2)
+                for (int i = 2; i < argc; ++i)
+                    entry_arguments[i - 1] = argv[i];
+            else
+                entry_arguments[1] = "";
+            rc = bs_complete_words(words, entry_arguments, stdout, &e);
+        } else
+            rc = bs_complete_words(argc - 2, argv + 2, stdout, &e);
         goto done;
+    }
+    if (tui_entry && (argc < 2 || strcmp(argv[1], "completion"))) {
+        entry_arguments = calloc((size_t)argc + 2, sizeof *entry_arguments);
+        if (!entry_arguments) {
+            bs_fail(&e, BS_IO, "Cannot allocate TUI entry arguments");
+            goto error;
+        }
+        entry_arguments[0] = argv[0];
+        entry_arguments[1] = "tui";
+        for (int i = 1; i < argc; ++i)
+            entry_arguments[i + 1] = argv[i];
+        argv = entry_arguments;
+        ++argc;
     }
     if (!parse(argc, argv, &o, &pos, &e))
         goto error;
@@ -513,6 +567,16 @@ int main(int argc, char **argv)
         goto done;
     }
     o.command = cmd;
+    if (!strcmp(cmd, "tui")) {
+        if (pos != argc) {
+            bs_fail(&e, BS_USAGE, "tui accepts scope options, not positional arguments");
+            goto error;
+        }
+        rc = bs_tui_run(&o, &e);
+        if (e.code)
+            goto error;
+        goto done;
+    }
     if (!strcmp(cmd, "completion")) {
         if (pos + 1 != argc) {
             bs_fail(&e, BS_USAGE, "completion requires bash, zsh or fish");
@@ -917,6 +981,7 @@ error:
     bs_ux_escape(stderr, *e.message ? e.message : "operation failed");
     fputc('\n', stderr);
 done:
+    free(entry_arguments);
     if (e.code && rc == 0) {
         rc = e.code;
         fputs(BS_APP_NAME ": ", stderr);
