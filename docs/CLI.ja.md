@@ -10,19 +10,24 @@ P1 の用途別コマンド・color / help は実装・回帰 gate 通過済み�
 
 ## Build / install
 
+Nix は不要。[Distro 別 dependencies](BUILDING.ja.md) を準備し、checkout の root で実行する。
+
 ```bash
-nix develop
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build
-ctest --test-dir build --output-on-failure
-./build/seshpeek --help
-export PATH="$PWD/build:$PATH"
+cmake --install build --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+seshpeek --help
 ```
 
-Nix package は `nix build`、実行は `nix run . -- --help`。
-`cmake --install build --prefix "$HOME/.local"` はユーザーが明示的に install する場合の操作。
-既存 `firefox-local` のファイルは変更しない。
-検証済み local assets からの installer / lifecycle は [導入ガイド](INSTALL.ja.md) を参照する。
+本体は `$HOME/.local/bin/seshpeek`、旧名 `bsess` も維持する。
+Source install は shell startup を変更しない。[PATH の永続化](INSTALL.ja.md#path-を通す) は別操作。
+配布 binary / installer の導入・lifecycle は [導入ガイド](INSTALL.ja.md) を参照する。
+0.3.0 installer も PATH は手動設定。開発中の `--path` 機能と混同しない。
+
+Nix は任意の別経路: `nix run . -- --help`、`nix profile install .`、開発は `nix develop`。
+既存 `firefox-local` や NixOS の system 設定は変更しない。
+Tests / native build の範囲と未検証 distro の区別は [BUILDING](BUILDING.ja.md) を参照する。
 
 ## 用途別の最短操作
 

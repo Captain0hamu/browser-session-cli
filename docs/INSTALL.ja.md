@@ -1,8 +1,8 @@
 # Install / update / rollback / uninstall
 
-更新: 2026-12-09。**Remote 改名、最新 installer 個別試験と native uninstall / reinstall は完了。**
-最新 installer 強化後の全 suite 再確認・最新 remote CI / release 公開は未確認。Tag はまだない。
-以下は手元で検証した assets を使う手順であり、公開 download URL が利用可能という案内ではない。
+0.3.0 の対象は Linux x86_64。Tag と公開 release の成立は別で、公開 download / installer の利用可能性は確認待ち。
+ここでは検証済み local assets、公開確認後の導入経路、source install を区別する。
+開発中の PATH 自動設定は、immutable な0.3.0 tag の installer には含まれない。
 実測は [VALIDATION](VALIDATION.ja.md)、旧名互換は [MIGRATION](MIGRATION.ja.md) を参照する。
 
 ## 要件と assets
@@ -30,7 +30,31 @@ README.txt
 Binary だけでなく対応する source / notices / relink materials の取得経路も保持する。
 同じ配布元の unsigned checksum は破損検出であり、署名者の真正性を保証しない。署名済みとは表示しない。
 
-## 手元の検証済み assets から導入
+## 1. 配布 binary をユーザー領域へ導入
+
+既定 prefix は `$HOME/.local`。実行ファイルは `$HOME/.local/bin/seshpeek` と旧名 `bsess`。
+Nix、compiler、管理者権限は通常利用に不要。
+
+### 公開 release 確認後の network install
+
+**現時点では公開成功を未確認。以下は公開確認後に使う経路であり、URL の疎通検証済みという意味ではない。**
+[Releases](https://github.com/Captain0hamu/seshpeek/releases) で固定 version の assets と対応 materials を確認し、
+その release の `install.sh` を file として保存する。Main の script を0.3.0の script として使わない。
+Download と実行を分離し、`curl | sh` は使わない。
+
+```bash
+less ./install.sh
+sh ./install.sh --version 0.3.0 --prefix "$HOME/.local" --dry-run
+sh ./install.sh --version 0.3.0 --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+seshpeek --version
+seshpeek --help
+```
+
+同じ配布元の unsigned checksum は署名や配布元の真正性保証ではない。
+公開確認前は次の local assets 手順を使う。
+
+### 手元の検証済み assets から導入
 
 Script を読んでから、absolute な asset directory と user prefix を明示する。
 既存の未知の files / symlinks を上書きしない。`--dry-run` は prefix を作成しない。
@@ -41,13 +65,65 @@ sh /absolute/path/to/release-assets/install.sh \
   --artifact-dir /absolute/path/to/release-assets --prefix "$HOME/.local" --dry-run
 sh /absolute/path/to/release-assets/install.sh \
   --artifact-dir /absolute/path/to/release-assets --prefix "$HOME/.local"
-"$HOME/.local/bin/seshpeek" --version
-"$HOME/.local/bin/seshpeek" --help
+export PATH="$HOME/.local/bin:$PATH"
+seshpeek --version
+seshpeek --help
 ```
 
-`bin/seshpeek` と `bin/bsess` は同じ導入内容への入口。Shell startup / PATH は自動編集しない。
+0.3.0 の script は shell startup / PATH を自動編集しない。
 sudo、browser 設定変更、既存 profile の移動、daemon 常駐は行わない。
-公開後の network mode も固定 version と HTTPS / checksum を使うが、現時点で予定 URL の成功を前提にしない。
+Network mode も固定 version と HTTPS / checksum を使う。
+
+## PATH を通す
+
+### 現在の shell
+
+Bash / Zsh:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+seshpeek --help
+```
+
+Fish:
+
+```fish
+set -gx PATH $HOME/.local/bin $PATH
+seshpeek --help
+```
+
+### 次回以降も有効にする — 手動
+
+Source install と0.3.0 installer のどちらでも必要に応じて行う。
+既存の PATH 設定を確認し、同じ行を繰り返し追加しない。
+
+- Bash: `~/.bashrc` に `export PATH="$HOME/.local/bin:$PATH"` を一度追加し、新しい shell を開く。
+  Login shell から `.bashrc` を読まない構成では、実際に使う `.bash_profile` / `.profile` 側へ設定する。
+- Zsh: `${ZDOTDIR:-$HOME}/.zshrc` に同じ `export` 行を一度追加し、新しい shell を開く。
+- Fish: `fish_add_path "$HOME/.local/bin"` を実行する。Fish 自身の user PATH 設定として永続化される。
+
+手動設定は installer の所有物ではないため、uninstall で自動削除されない。
+Source install は installer を呼ばず、PATH 自動設定も使わない。
+
+### 開発中: installer 所有の PATH 設定
+
+**実装・検証中。公開0.3.0にはないため、上記0.3.0の実行例には渡さない。**
+開発版で `--path auto|print|none`（既定 `auto`）と、任意の `--shell bash|zsh|fish` を追加する作業を進めている。
+予定する契約は、最小限の所有 block による冪等な設定、`print` は案内のみ、`none` は設定なし、
+`--dry-run` は変更なし、uninstall は検証できた自身の block だけを削除すること。
+対象 shell / rc file の選択、既存設定との競合などの最終挙動は、実装・試験完了後に記載する。
+
+## 2. 通常の Linux source install
+
+[Debian / Ubuntu・Fedora・Alpine の build 手順](BUILDING.ja.md) を参照する。
+`cmake --install build --prefix "$HOME/.local"` の後は、上記の PATH 設定で `seshpeek` を直接実行する。
+これは installer の version / rollback / ownership 管理とは別方式。同じ prefix で混在させない。
+
+## 3. Nix — 任意
+
+Checkout から `nix run . -- --help` で一時実行、`nix profile install .` でユーザー profile へ導入できる。
+PATH は Nix 自身の導入設定を使い、この installer の PATH block は使わない。
+NixOS system 設定を変更する必要はない。開発環境は `nix develop`。
 
 ## Lifecycle と中断時
 

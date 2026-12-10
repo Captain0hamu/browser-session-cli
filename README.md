@@ -22,29 +22,51 @@ Firefox / Google Chrome の tab・Cookie・認証/CSRF 関連候補を調査す�
 
 ## Quickstart
 
-### Native build — Linux
+### 1. 配布 binary → ユーザー領域
 
-C17 compiler、CMake 3.20 以降、Ninja、pkg-config と、次の開発用 library が必要です。
+0.3.0 の Linux x86_64 向け公開 release は確認待ちです。
+公開確認後は [Releases](https://github.com/Captain0hamu/seshpeek/releases) から固定 version の
+`install.sh` を保存し、**内容を読んでから**実行します。`curl | sh` は使いません。
+手元の検証済み assets からの導入は [Install](docs/INSTALL.ja.md) へ。
 
-| pkg-config module | 依存 |
-|---|---|
-| `sqlite3`, `liblz4`, `jansson` | Cookie DB・Firefox snapshot・JSON |
-| `libcurl`, `openssl` | Browser protocol・暗号処理 |
-| `gio-2.0` | Linux の D-Bus / OS key storage |
+導入先は既定で `$HOME/.local`、実行ファイルは `$HOME/.local/bin/seshpeek`（旧名 `bsess` も維持）。
+0.3.0 の installer は PATH を自動編集しません。現在の shell では次を実行します。
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+seshpeek --help
+```
+
+PATH 永続化は [shell 別手順](docs/INSTALL.ja.md#path-を通す) を参照してください。
+開発中の installer 自動設定は0.3.0とは別機能です。
+
+### 2. Source → native build / install — Linux
+
+Nix は不要です。まず [Debian / Ubuntu・Fedora・Alpine の依存導入手順](docs/BUILDING.ja.md) で
+C17 compiler、CMake、pkg-config、SQLite / LZ4 / Jansson / curl / OpenSSL / GIO を準備してください。
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build
-./build/seshpeek --help
-export PATH="$PWD/build:$PATH"
+cmake --install build --prefix "$HOME/.local"
+export PATH="$HOME/.local/bin:$PATH"
+seshpeek --help
 ```
 
 Managed live backend には WebSocket 対応 libcurl と対象 browser、Firefox には geckodriver も必要です。
 通常の native build は依存 library のある環境向けで、単体配布 binary とは別です。
-現在 macOS は build 対象外です。
+Source install は shell 設定を変更しません。PATH の永続化は [手動設定](docs/INSTALL.ja.md#path-を通す) へ。
+macOS は移植中で、上記を動作済み手順として案内していません。
 
-Nix は任意の開発環境です。`nix develop` 後に同じ CMake 手順を使えます。
-Package は `nix build`、直接実行は `nix run . -- --help`。
+### 3. Nix — 任意
+
+```bash
+nix run . -- --help       # Checkout から一時実行
+nix profile install .    # ユーザー profile へ導入
+seshpeek --help
+```
+
+開発には `nix develop` と上記の CMake 手順を使えます。NixOS の system 設定変更は不要です。
 通常の Nix executable を単体コピーしても portable 配布にはなりません。
 
 ### 使い方
@@ -168,6 +190,7 @@ ctest --test-dir build --output-on-failure
 | [Capabilities](docs/CAPABILITIES.ja.md) / [Chrome offline](docs/CHROME_OFFLINE.ja.md) | Backend と OS key storage の範囲 |
 | [Portability](docs/PORTABILITY.ja.md) / [移植 goal](docs/GOAL_PORTABILITY.ja.md) | 対応環境・移植対象・検証条件 |
 | [Install](docs/INSTALL.ja.md) / [Migration](docs/MIGRATION.ja.md) | 導入・rollback・uninstall・旧名互換 |
+| [Native build](docs/BUILDING.ja.md) | Distro 別依存導入・source install・任意の Nix |
 | [Validation](docs/VALIDATION.ja.md) / [Benchmark](docs/BENCHMARK.ja.md) | 実測と再現手順 |
 | [Design](docs/DESIGN.ja.md) / [Roadmap](docs/ROADMAP.ja.md) | Architecture と段階ごとの gate |
 | [Security](SECURITY.md) | 秘密情報を含めない脆弱性報告 |
