@@ -68,7 +68,7 @@ case "${1:-}" in
     *) echo "Usage: sh tools/test-distros.sh ubuntu|fedora|alpine" >&2; exit 2 ;;
 esac
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-base=${TMPDIR:-/tmp/opencode}
+base=${TMPDIR:-/tmp}
 mkdir -p "$base"
 work=$(mktemp -d "$base/distro-$distro.XXXXXX")
 mkdir "$work/context" "$work/source" "$work/logs"
