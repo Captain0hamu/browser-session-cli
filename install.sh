@@ -5,7 +5,8 @@ set -eu
 umask 077
 NAME='seshpeek'
 LEGACY='bsess'
-DEFAULT_VERSION='0.3.0'
+TUI='seshui'
+DEFAULT_VERSION='0.4.0'
 REPOSITORY='Captain0hamu/seshpeek'
 die() { echo "$NAME installer: $*" >&2; exit 1; }
 usage() {
@@ -15,6 +16,7 @@ usage() {
     echo "PATH defaults to auto; shell defaults to the basename of SHELL. No sudo or browser changes."
     echo "Prerequisite: Linux kernel >= 5.3 (pidfd APIs); version checks do not prove sandbox/runtime compatibility."
     echo "A stable prefix lock and small uninstall receipts are retained under PREFIX/share."
+    echo "Bootstrap requires timeout; a TUI alias is installed only after a bounded verified-binary capability probe."
 }
 prefix=${HOME:?HOME must be set}/.local
 version=$DEFAULT_VERSION
@@ -52,7 +54,7 @@ valid_version "$version" || die 'Version must be a fixed numeric X.Y.Z'
 command -v uname >/dev/null 2>&1 || die 'Missing dependency: uname'
 target=$(uname -s)-$(uname -m)
 [ "$target" = Linux-x86_64 ] || die "Unsupported target: $target (supported: linux-x86_64)"
-for cmd in uname id stat dirname mkdir rmdir mktemp mv cp chmod ln readlink rm cmp cat flock grep dd; do
+for cmd in uname id stat dirname mkdir rmdir mktemp mv cp chmod ln readlink rm cmp cat flock grep dd timeout sh; do
     command -v "$cmd" >/dev/null 2>&1 || die "Missing dependency: $cmd"
 done
 grep_probe=$(printf 'seshpeek-probe\n' | LC_ALL=C grep -a -F -x -b -- seshpeek-probe) || die 'Missing required grep byte-offset capability (-a -F -x -b); install GNU grep before retrying'
@@ -69,6 +71,10 @@ make_manifest() {
         checksum=$(digest "$1/$manifest_file") || return 1
         printf '%s  %s\n' "$checksum" "$manifest_file" || return 1
     done
+    if [ -e "$1/FEATURES" ] || [ -L "$1/FEATURES" ]; then
+        checksum=$(digest "$1/FEATURES") || return 1
+        printf '%s  FEATURES\n' "$checksum" || return 1
+    fi
 }
 kernel=$(uname -r) || die 'Cannot determine Linux kernel release'
 [ "${#kernel}" -le 128 ] || die 'Unparseable Linux kernel release'
@@ -130,7 +136,7 @@ cleanup_stage() {
             rm -f "$stage/journal/RECORD" "$stage/journal/SHA256"
             rmdir "$stage/journal" 2>/dev/null || :
         fi
-        for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION MANIFEST SHA256SUMS next; do rm -f "$stage/$f"; done
+        for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION MANIFEST FEATURES PROBE SHA256SUMS next; do rm -f "$stage/$f"; done
         rmdir "$stage" 2>/dev/null || :
     fi
 }
@@ -168,13 +174,15 @@ verify_generation() {
     count=0
     for file in "$gen"/* "$gen"/.[!.]* "$gen"/..?*; do
         [ -e "$file" ] || [ -L "$file" ] || continue
-        case ${file##*/} in "$NAME"|LICENSE|THIRD_PARTY_NOTICES|VERSION|MANIFEST) ;; *) die "Foreign file in owned version: $file";; esac
+        case ${file##*/} in "$NAME"|LICENSE|THIRD_PARTY_NOTICES|VERSION|MANIFEST|FEATURES) ;; *) die "Foreign file in owned version: $file";; esac
         [ -f "$file" ] && [ ! -L "$file" ] || die 'Invalid owned file type'
         [ "$(stat -c %u "$file")" = "$uid" ] || die 'Foreign owned file'
         [ "$(stat -c %h "$file")" = 1 ] || die 'Hardlinked owned file refused'
         count=$((count + 1))
     done
-    [ "$count" -eq 5 ] || die 'Incomplete owned version'
+    expected_count=5
+    if [ -e "$gen/FEATURES" ] || [ -L "$gen/FEATURES" ]; then expected_count=6; generation_tui "$1" >/dev/null; fi
+    [ "$count" -eq "$expected_count" ] || die 'Incomplete owned version'
     [ "$(stat -c %s "$gen/MANIFEST")" -le 1024 ] && [ "$(stat -c %s "$gen/VERSION")" -le 65 ] || die 'Oversized ownership record'
     expected_version=${1#v}
     [ "$(cat "$gen/VERSION")" = "$expected_version" ] || die 'Modified version record'
@@ -183,7 +191,7 @@ verify_generation() {
     [ "$actual_manifest" = "$(cat "$gen/MANIFEST")" ] || die 'Modified owned files; refusing operation'
 }
 remove_generation() {
-    for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION MANIFEST; do rm "$root/$1/$f"; done
+    for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION MANIFEST FEATURES; do rm -f "$root/$1/$f"; done
     rmdir "$root/$1"
 }
 verify_aliases() {
@@ -192,6 +200,36 @@ verify_aliases() {
         [ -L "$path" ] || die "Foreign or missing executable: $path"
         [ "$(readlink "$path")" = "../share/$NAME/current/$NAME" ] || die "Foreign executable symlink: $path"
     done
+    if [ "$(generation_tui "$current")" = 1 ]; then verify_tui_alias; fi
+}
+generation_tui() {
+    if [ -z "$1" ] || [ "$1" = - ]; then echo 0; return; fi
+    capability=$root/$1/FEATURES
+    if [ ! -e "$capability" ] && [ ! -L "$capability" ]; then echo 0; return; fi
+    private_file "$capability" 6
+    [ "$(stat -c %s "$capability")" = 6 ] || die 'Invalid generation FEATURES size'
+    cap_value=$(cat "$capability")
+    case $cap_value in tui=0|tui=1) ;; *) die 'Invalid generation FEATURES boolean';; esac
+    [ "$(digest "$capability")" = "$(text_digest "$cap_value")" ] || die 'Invalid generation FEATURES encoding'
+    if [ "$cap_value" = tui=1 ]; then [ -n "$TUI" ] || die 'TUI generation requires a configured TUI identity'; echo 1
+    else echo 0; fi
+}
+verify_tui_alias() {
+    [ -n "$TUI" ] && [ -L "$prefix/bin/$TUI" ] && [ "$(readlink "$prefix/bin/$TUI")" = "../share/$NAME/current/$NAME" ] && [ "$(stat -c %u "$prefix/bin/$TUI")" = "$uid" ] && [ "$(stat -c %h "$prefix/bin/$TUI")" = 1 ] || die 'Foreign or missing TUI executable'
+}
+check_tui_transition() {
+    old_tui=$(generation_tui "$1") || return 1
+    new_tui=$(generation_tui "$2") || return 1
+    if [ "$old_tui" = 1 ]; then verify_tui_alias
+    elif [ "$new_tui" = 1 ]; then
+        [ ! -e "$prefix/bin/$TUI" ] && [ ! -L "$prefix/bin/$TUI" ] || die 'Refusing to overwrite foreign TUI executable'
+    fi
+}
+remove_transition_tui() {
+    if [ "$old_tui:$new_tui" = 1:0 ]; then verify_tui_alias; rm "$prefix/bin/$TUI" || return 1; fi
+}
+create_transition_tui() {
+    if [ "$old_tui:$new_tui" = 0:1 ]; then ln -s "../share/$NAME/current/$NAME" "$prefix/bin/$TUI" || return 1; fi
 }
 private_file() {
     [ -f "$1" ] && [ ! -L "$1" ] || die 'Invalid transaction file type'
@@ -248,6 +286,12 @@ check_recovery_paths() {
             case $value in "$j_current"|"$j_previous"|"$j_newcurrent"|"$j_newprevious") ;; *) die 'Foreign transaction pointer';; esac
         fi
     done
+    j_old_tui=$(generation_tui "$j_current") || return 1
+    j_new_tui=$(generation_tui "$j_newcurrent") || return 1
+    if [ "$j_old_tui" = 1 ] || [ "$j_new_tui" = 1 ]; then
+        if [ -e "$prefix/bin/$TUI" ] || [ -L "$prefix/bin/$TUI" ]; then verify_tui_alias
+        elif [ "$j_old_tui:$j_new_tui" = 1:1 ]; then die 'Missing retained TUI executable'; fi
+    fi
     for alias in "$NAME" "$LEGACY"; do
         path=$prefix/bin/$alias
         if [ -e "$path" ] || [ -L "$path" ]; then
@@ -283,6 +327,7 @@ archive_journal() {
 recover_transaction() {
     validate_journal "$root/.transaction"
     check_recovery_paths
+    if [ "$j_old_tui:$j_new_tui" = 0:1 ] && [ -L "$prefix/bin/$TUI" ]; then rm "$prefix/bin/$TUI" || return 1; fi
     for which in current previous; do
         case $which in current) restore=$j_current;; previous) restore=$j_previous;; esac
         if [ "$restore" = - ]; then
@@ -292,6 +337,7 @@ recover_transaction() {
     if [ "$j_operation" = install ]; then
         for alias in "$NAME" "$LEGACY"; do if [ -L "$prefix/bin/$alias" ]; then rm "$prefix/bin/$alias" || return 1; fi; done
     fi
+    if [ "$j_old_tui" = 1 ] && [ ! -L "$prefix/bin/$TUI" ]; then ln -s "../share/$NAME/current/$NAME" "$prefix/bin/$TUI" || return 1; fi
     abandoned=$root/$j_stage
     if [ "$abandoned" != "$stage" ] && { [ -e "$abandoned" ] || [ -L "$abandoned" ]; }; then
         if [ -L "$abandoned/next" ]; then rm "$abandoned/next" || return 1; fi
@@ -331,7 +377,7 @@ retirement_path() {
             parent=${relative%/*}; leaf=${relative##*/}
             case $parent in
                 v*) valid_generation_name "$parent" && [ "$parent" != - ] || die 'Invalid retired generation path'
-                    case $leaf in "$NAME"|LICENSE|THIRD_PARTY_NOTICES|VERSION|MANIFEST) ;; *) die 'Foreign retired generation file';; esac;;
+                    case $leaf in "$NAME"|LICENSE|THIRD_PARTY_NOTICES|VERSION|MANIFEST|FEATURES) ;; *) die 'Foreign retired generation file';; esac;;
                 .history.????????)
                     case ${parent#.history.} in *[!A-Za-z0-9]*) die 'Invalid retired history path';; esac
                     case $leaf in RECORD|SHA256) ;; *) die 'Foreign retired history file';; esac;;
@@ -346,6 +392,7 @@ retirement_path() {
     esac
 }
 validate_retirement() {
+    retired_tui=0
     [ -d "$root" ] && [ ! -L "$root" ] && [ "$(stat -c %u "$root")" = "$uid" ] && [ "$(stat -c %a "$root")" = 700 ] || die 'Unsafe retired installation'
     receipt=$root/.retire
     [ -d "$receipt" ] && [ ! -L "$receipt" ] && [ "$(stat -c %u "$receipt")" = "$uid" ] && [ "$(stat -c %a "$receipt")" = 700 ] || die 'Unsafe uninstall receipt'
@@ -387,6 +434,11 @@ validate_retirement() {
         fi
         record_count=$((record_count + 1))
         [ "$record_count" -le 4096 ] && [ -z "$extra" ] && [ -n "$relative" ] || die 'Invalid or oversized uninstall receipt'
+        if [ "$type" = alias ]; then
+            [ -n "$TUI" ] && [ "$relative" = "$TUI" ] && [ "$proof" = "../share/$NAME/current/$NAME" ] && [ "$retired_tui" = 0 ] || die 'Invalid or duplicate uninstall TUI alias record'
+            retired_tui=1
+            continue
+        fi
         retirement_path "$relative"
         [ "$type" = "$retirement_type" ] || die 'Uninstall receipt type mismatch'
         case $seen in *":$relative:"*) die 'Duplicate uninstall receipt path';; esac
@@ -420,6 +472,7 @@ prepare_retirement() {
     retirement_draft=$(mktemp -d "$prefix/share/.$NAME-uninstall-draft.XXXXXXXX")
     {
         printf '%s\n' "$NAME-uninstall-1"
+        if [ "$(generation_tui "$current")" = 1 ]; then printf 'alias ../share/%s/current/%s %s\n' "$NAME" "$NAME" "$TUI"; fi
         for which in current previous; do
             if [ -L "$root/$which" ]; then printf 'link %s %s\n' "$(readlink "$root/$which")" "$which"; fi
         done
@@ -474,13 +527,18 @@ finish_retirement() {
     # only when the bounded original receipt records their exact owned path.
     validate_retirement
     if [ ! -e "$canonical_root" ] && [ ! -L "$canonical_root" ]; then
-        for alias in "$NAME" "$LEGACY"; do
+        retire_aliases="$NAME $LEGACY"
+        if [ "$retired_tui" = 1 ]; then
+            retire_aliases="$retire_aliases $TUI"
+            if [ -e "$prefix/bin/$TUI" ] || [ -L "$prefix/bin/$TUI" ]; then verify_tui_alias; fi
+        fi
+        for alias in $retire_aliases; do
             path=$prefix/bin/$alias
             if [ -e "$path" ] || [ -L "$path" ]; then
                 [ -L "$path" ] && [ "$(readlink "$path")" = "../share/$NAME/current/$NAME" ] || die 'Foreign executable during uninstall recovery'
             fi
         done
-        for alias in "$NAME" "$LEGACY"; do if [ -L "$prefix/bin/$alias" ]; then rm "$prefix/bin/$alias" || return 1; fi; done
+        for alias in $retire_aliases; do if [ -L "$prefix/bin/$alias" ]; then rm "$prefix/bin/$alias" || return 1; fi; done
     fi
     while IFS=' ' read -r type proof relative extra; do
         case $type in file|link) rm -f "$root/$relative" || return 1;; esac
@@ -862,9 +920,12 @@ case $mode in
     rollback)
         [ -n "$previous" ] || die 'No previous owned version available'
         newcurrent=$previous; newprevious=$current
+        check_tui_transition "$current" "$newcurrent"
         begin_transaction
+        remove_transition_tui
         switch_pointer current "$previous"
         switch_pointer previous "$current"
+        create_transition_tui
         archive_journal
         echo "Rolled back to ${previous#v}"
         exit 0;;
@@ -908,22 +969,42 @@ verify_download "$asset" "$NAME"
 verify_download "$asset.LICENSE" LICENSE
 verify_download "$asset.THIRD_PARTY_NOTICES" THIRD_PARTY_NOTICES
 chmod 755 "$stage/$NAME"
+feature_tui=0
+if [ -n "$TUI" ]; then
+    # The approved root completion query performs no browser/profile/network IO.
+    # Bound runtime and regular-file output; never execute a manifest or eval.
+    probe_status=0
+    timeout --signal=KILL 3 sh -c 'ulimit -f 8 || exit 125; exec "$@"' "$NAME-probe" "$stage/$NAME" __complete tui > "$stage/PROBE" 2>/dev/null || probe_status=$?
+    [ "$probe_status" -lt 124 ] || die 'Bounded TUI capability probe failed or timed out; prior installation preserved'
+    [ "$(stat -c %s "$stage/PROBE")" -le 4096 ] || die 'TUI capability probe exceeded output limit'
+    if [ "$probe_status" = 0 ] && [ "$(digest "$stage/PROBE")" = "$(text_digest tui)" ]; then feature_tui=1; fi
+    rm "$stage/PROBE"
+fi
+printf 'tui=%s\n' "$feature_tui" > "$stage/FEATURES"
 printf '%s\n' "$version" > "$stage/VERSION"
 make_manifest "$stage" > "$stage/MANIFEST"
 rm "$stage/SHA256SUMS"
 if [ -e "$root/v$version" ]; then
-    cmp -s "$stage/MANIFEST" "$root/v$version/MANIFEST" || die 'Retained version differs from release assets'
+    if [ ! -e "$root/v$version/FEATURES" ] && [ "$feature_tui" = 0 ]; then
+        # Reuse a fully verified pre-FEATURES generation without rewriting its
+        # original manifest (historical journals retain that manifest's hash).
+        for f in "$NAME" LICENSE THIRD_PARTY_NOTICES VERSION; do cmp -s "$stage/$f" "$root/v$version/$f" || die 'Retained version differs from release assets'; done
+    else cmp -s "$stage/MANIFEST" "$root/v$version/MANIFEST" || die 'Retained version differs from release assets'; fi
     cleanup_stage
 else mv "$stage" "$root/v$version"; fi
 stage=$(mktemp -d "$root/.stage.XXXXXXXX")
 newcurrent=v$version; newprevious=$current
+check_tui_transition "$current" "$newcurrent"
 begin_transaction
+remove_transition_tui
 if [ -n "$current" ]; then switch_pointer previous "$current"; fi
 switch_pointer current "v$version"
 if [ "$existing" = no ]; then
     for alias in "$NAME" "$LEGACY"; do ln -s "../share/$NAME/current/$NAME" "$prefix/bin/$alias"; done
 fi
+create_transition_tui
 archive_journal
 echo "Installed $NAME $version in $prefix/bin (legacy alias: $LEGACY)."
+if [ "$new_tui" = 1 ]; then echo "Dedicated TUI entrypoint: $prefix/bin/$TUI"; fi
 echo 'Unsigned SHA256SUMS verified integrity, not signer authenticity.'
 path_apply

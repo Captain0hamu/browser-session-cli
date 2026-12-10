@@ -312,6 +312,44 @@ class ReleaseTests(unittest.TestCase):
         self.add_component('linked')
         self.assertIn('linker-trace evidence', self.build(ok=False).stderr)
 
+    def tui_release_fixture(self, capable=True):
+        self.config.update(version='0.4.0', tui_name='seshui')
+        self.save_config()
+        self.run_tool('--generate')
+        (self.materials / 'source/application/release.json').write_text(json.dumps(self.config))
+        completion = 'printf "tui\\n"' if capable else ':'
+        self.change_fixture_binary('#!/bin/sh\ncase "${1-}" in --version) printf "seshpeek 0.4.0\\n";; '
+                                   '__complete) [ "${2-}" = tui ] || exit 4; ' + completion + ';; *) exit 4;; esac\n')
+
+    def test_new_tui_identity_is_safe_and_distinct(self):
+        for value in ('', 'seshpeek', 'bsess', '../seshui', "seshui'; execute"):
+            with self.subTest(value=value):
+                self.config['tui_name'] = value
+                self.save_config()
+                self.run_tool('--generate', ok=False)
+
+    def test_declared_tui_release_requires_actual_binary_capability(self):
+        self.tui_release_fixture(capable=False)
+        self.assertIn('does not advertise the TUI completion capability', self.build(ok=False).stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_tui_release_packages_new_version_and_installs_shared_alias(self):
+        self.tui_release_fixture()
+        self.build()
+        self.assertEqual(json.loads((self.output / 'release.json').read_text())['tui_name'], 'seshui')
+        prefix = self.base / 'tui-installed'
+        result = subprocess.run(['/bin/sh', str(self.output / 'install.sh'), '--prefix', str(prefix),
+                                 '--artifact-dir', str(self.output), '--path', 'none'], env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((prefix / 'bin/seshui').is_symlink())
+        self.assertEqual((prefix / 'bin/seshui').stat().st_ino, (prefix / 'bin/seshpeek').stat().st_ino)
+        self.assertEqual((prefix / 'share/seshpeek/v0.4.0/FEATURES').read_bytes(), b'tui=1\n')
+
+    def test_schema1_without_tui_name_remains_supported(self):
+        self.assertNotIn('tui_name', self.config)
+        self.build()
+        self.assertIn("TUI=''", (self.output / 'install.sh').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()

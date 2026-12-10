@@ -39,14 +39,20 @@ class InstallerTests(unittest.TestCase):
         self.env.pop('ZDOTDIR', None)
         self.script = self.base / 'install.sh'
         text = (ROOT / 'install.sh.in').read_text()
-        for key, value in {'NAME': 'seshpeek', 'LEGACY': 'bsess', 'VERSION': '0.3.0', 'REPOSITORY': 'Captain0hamu/seshpeek'}.items():
+        for key, value in {'NAME': 'seshpeek', 'LEGACY': 'bsess', 'TUI': 'seshui', 'VERSION': '0.3.0', 'REPOSITORY': 'Captain0hamu/seshpeek'}.items():
             text = text.replace('@' + key + '@', value)
         self.script.write_text(text)
         self.assets_for('0.3.0')
 
-    def assets_for(self, version):
+    def assets_for(self, version, tui=False):
         stem = f'seshpeek-{version}-linux-x86_64'
-        values = {stem: f'#!/bin/sh\nprintf "seshpeek {version}\\n"\n',
+        binary = f'#!/bin/sh\nprintf "seshpeek {version}\\n"\n'
+        if tui:
+            binary = (f'#!/bin/sh\ncase "${{1-}}" in\n'
+                      f'  __complete) [ "${{2-}}" = tui ] && printf "tui\\n"; exit 0;;\n'
+                      f'  --version) printf "seshpeek {version}\\n"; exit 0;;\nesac\n'
+                      f'case "${{0##*/}}" in seshui) printf "seshui synthetic {version}\\n";; *) printf "seshpeek {version}\\n";; esac\n')
+        values = {stem: binary,
                   stem + '.LICENSE': 'Synthetic MIT fixture\n',
                   stem + '.THIRD_PARTY_NOTICES': 'Synthetic notices only\n'}
         for name, text in values.items():
@@ -288,7 +294,7 @@ shutil.copyfile(pathlib.Path(os.environ['ASSETS']) / name, args[args.index('--ou
             self.assertTrue(args[-1].startswith('https://github.com/Captain0hamu/seshpeek/releases/download/v0.3.0/'))
 
     def restricted_tools(self, omitted=()):
-        for command in ('uname', 'id', 'stat', 'dirname', 'mkdir', 'rmdir', 'mktemp', 'mv', 'cp', 'chmod', 'ln', 'readlink', 'rm', 'cmp', 'cat', 'flock', 'grep', 'dd', 'sha256sum', 'shasum'):
+        for command in ('uname', 'id', 'stat', 'dirname', 'mkdir', 'rmdir', 'mktemp', 'mv', 'cp', 'chmod', 'ln', 'readlink', 'rm', 'cmp', 'cat', 'flock', 'grep', 'dd', 'timeout', 'sh', 'sha256sum', 'shasum'):
             location = shutil.which(command)
             if location and command not in omitted and not (self.tools / command).exists():
                 (self.tools / command).symlink_to(location)
@@ -326,10 +332,11 @@ shutil.copyfile(pathlib.Path(os.environ['ASSETS']) / name, args[args.index('--ou
 args = sys.argv[1:]
 destination = pathlib.Path(args[-1]).name
 relevant = ((COMMAND == 'mv' and destination in ('current', 'previous')) or
-            (COMMAND == 'ln' and (destination == 'next' or destination in ('seshpeek', 'bsess'))))
+            (COMMAND == 'ln' and (destination == 'next' or destination in ('seshpeek', 'bsess', 'seshui'))))
 if os.environ.get('FAULT_SCOPE') == 'generation':
     relevant = COMMAND == 'mv' and destination.startswith('v')
 scope = os.environ.get('FAULT_SCOPE', '')
+if scope == 'tui-alias': relevant = COMMAND in ('ln', 'rm') and destination == 'seshui'
 if scope.startswith('uninstall-'):
     relevant = {
         'uninstall-publish': COMMAND == 'mv' and destination == '.retire',
@@ -355,7 +362,7 @@ if fire and result.returncode == 0:
 sys.exit(result.returncode)
 ''')
             stub.write_text('#!/bin/sh\n' + f'if [ -z "${{FAULT_NUMBER:-}}" ]; then exec {shlex.quote(real)} "$@"; fi\n'
-                            + (f'case "${{FAULT_SCOPE:-}}" in uninstall-alias|uninstall-file|uninstall-dir) ;; *) exec {shlex.quote(real)} "$@";; esac\n' if command in ('rm', 'rmdir') else '')
+                            + (f'case "${{FAULT_SCOPE:-}}" in uninstall-alias|uninstall-file|uninstall-dir|tui-alias) ;; *) exec {shlex.quote(real)} "$@";; esac\n' if command in ('rm', 'rmdir') else '')
                             + f'exec {shlex.quote(sys.executable)} {shlex.quote(str(helper))} "$@"\n')
             stub.chmod(0o755)
 
@@ -1006,6 +1013,204 @@ sys.exit(subprocess.run([REAL] + args).returncode)
     def test_private_uname_fixture_simulates_only_the_supported_release_host(self):
         for flag, expected in (('-s', 'Linux'), ('-m', 'x86_64'), ('-r', '6.18.60')):
             self.assertEqual(subprocess.check_output(['uname', flag], env=self.env, text=True).strip(), expected)
+
+    def test_tui_alias_tracks_verified_capability_across_versions_and_rollback(self):
+        self.run_install()
+        ui = self.prefix / 'bin/seshui'
+        self.assertFalse(ui.is_symlink())
+        self.assertEqual((self.prefix / 'share/seshpeek/v0.3.0/FEATURES').read_bytes(), b'tui=0\n')
+        self.assets_for('0.4.0', tui=True)
+        self.run_install('--update', '--version', '0.4.0')
+        self.assertEqual(subprocess.check_output([str(ui)], text=True).strip(), 'seshui synthetic 0.4.0')
+        self.assertEqual(ui.stat().st_ino, (self.prefix / 'bin/seshpeek').stat().st_ino)
+        self.assertEqual((self.prefix / 'share/seshpeek/v0.4.0/FEATURES').read_bytes(), b'tui=1\n')
+        self.run_install('--rollback')
+        self.assertEqual(self.executable(), 'seshpeek 0.3.0')
+        self.assertFalse(ui.is_symlink())
+        self.run_install('--rollback')
+        self.assertTrue(ui.is_symlink())
+        self.assets_for('0.5.0', tui=False)
+        self.run_install('--update', '--version', '0.5.0')
+        self.assertFalse(ui.is_symlink(), 'version alone must not imply TUI support')
+        self.run_install('--rollback')
+        self.assertTrue(ui.is_symlink())
+        self.run_install('--uninstall')
+        self.assertFalse(ui.is_symlink())
+
+    def legacy_generation(self):
+        root = self.prefix / 'share/seshpeek'
+        gen = root / 'v0.3.0'
+        gen.mkdir(mode=0o700, parents=True)
+        root.chmod(0o700)
+        for filename, source in [('seshpeek', 'seshpeek-0.3.0-linux-x86_64'),
+                                 ('LICENSE', 'seshpeek-0.3.0-linux-x86_64.LICENSE'),
+                                 ('THIRD_PARTY_NOTICES', 'seshpeek-0.3.0-linux-x86_64.THIRD_PARTY_NOTICES')]:
+            shutil.copyfile(self.assets / source, gen / filename)
+        (gen / 'seshpeek').chmod(0o755)
+        (gen / 'VERSION').write_text('0.3.0\n')
+        (gen / 'MANIFEST').write_text(''.join(hashlib.sha256((gen / name).read_bytes()).hexdigest() + '  ' + name + '\n'
+                                           for name in ('seshpeek', 'LICENSE', 'THIRD_PARTY_NOTICES', 'VERSION')))
+        (root / 'current').symlink_to('v0.3.0')
+        (self.prefix / 'bin').mkdir()
+        for name in ('seshpeek', 'bsess'):
+            (self.prefix / 'bin' / name).symlink_to('../share/seshpeek/current/seshpeek')
+        return gen
+
+    def test_pre_features_generations_remain_non_tui_and_rollback_compatible(self):
+        gen = self.legacy_generation()
+        original_manifest = (gen / 'MANIFEST').read_bytes()
+        self.assets_for('0.4.0', tui=True)
+        self.run_install('--update', '--version', '0.4.0')
+        self.assertTrue((self.prefix / 'bin/seshui').is_symlink())
+        self.run_install('--rollback')
+        self.assertFalse((self.prefix / 'bin/seshui').is_symlink())
+        self.assertFalse((gen / 'FEATURES').exists())
+        self.assertEqual((gen / 'MANIFEST').read_bytes(), original_manifest)
+        self.run_install('--uninstall')
+
+    def test_foreign_tui_entry_is_never_adopted_overwritten_or_unlinked(self):
+        self.run_install()
+        ui = self.prefix / 'bin/seshui'
+        ui.write_text('foreign TUI program')
+        self.assets_for('0.4.0', tui=True)
+        self.assertIn('foreign TUI', self.run_install('--update', '--version', '0.4.0', ok=False).stderr)
+        self.assertEqual(self.executable(), 'seshpeek 0.3.0')
+        self.run_install('--uninstall')
+        self.assertEqual(ui.read_text(), 'foreign TUI program')
+        ui.unlink()
+        ui.symlink_to('foreign-missing-target')
+        self.run_install('--version', '0.4.0', ok=False)
+        self.assertEqual(os.readlink(ui), 'foreign-missing-target')
+
+    def prepare_tui_fault(self, operation, action):
+        self.prefix = self.base / (operation + '-' + action)
+        if operation != 'install':
+            self.assets_for('0.3.0')
+            self.run_install()
+        self.assets_for('0.4.0', tui=True)
+        if operation in ('rollback-old', 'rollback-new', 'update-no-tui'):
+            self.run_install('--update', '--version', '0.4.0')
+        if operation == 'rollback-new':
+            self.run_install('--rollback')
+        if operation.startswith('rollback'):
+            return ('--rollback',), operation == 'rollback-new', operation == 'rollback-old'
+        if operation == 'update-no-tui':
+            self.assets_for('0.5.0')
+            return ('--update', '--version', '0.5.0'), False, True
+        return (('--version', '0.4.0') if operation == 'install' else ('--update', '--version', '0.4.0')), True, False
+
+    def test_tui_alias_failures_term_and_kill_recover_two_to_three_transitions(self):
+        self.fault_wrappers()
+        counter = self.base / 'tui-counter'
+        for operation in ('install', 'upgrade', 'rollback-old', 'rollback-new', 'update-no-tui'):
+            for action in ('fail', 'term', 'kill'):
+                with self.subTest(operation=operation, action=action):
+                    args, desired, old = self.prepare_tui_fault(operation, action)
+                    counter.unlink(missing_ok=True)
+                    self.env.update(FAULT_NUMBER='1', FAULT_COUNTER=str(counter), FAULT_ACTION=action, FAULT_SCOPE='tui-alias')
+                    self.run_install(*args, ok=False)
+                    del self.env['FAULT_NUMBER']
+                    ui = self.prefix / 'bin/seshui'
+                    if action != 'kill':
+                        self.assertEqual(ui.is_symlink(), old)
+                    else:
+                        pointer = os.readlink(ui) if ui.is_symlink() else None
+                        self.run_install(*args, '--dry-run')
+                        self.assertEqual(os.readlink(ui) if ui.is_symlink() else None, pointer)
+                    self.run_install(*args)
+                    self.assertEqual(ui.is_symlink(), desired)
+                    self.assert_no_stage()
+                    self.run_install('--uninstall')
+                    self.assertFalse(ui.is_symlink())
+                    del self.env['FAULT_SCOPE']
+
+    def test_tui_retirement_receipt_survives_deleted_feature_files(self):
+        self.assets_for('0.4.0', tui=True)
+        self.run_install('--version', '0.4.0')
+        self.fault_wrappers()
+        self.env.update(FAULT_NUMBER='1', FAULT_COUNTER=str(self.base / 'tui-counter'),
+                        FAULT_ACTION='kill', FAULT_SCOPE='uninstall-dir')
+        self.run_install('--uninstall', ok=False)
+        del self.env['FAULT_NUMBER']
+        self.run_install('--uninstall')
+        self.assertFalse((self.prefix / 'bin/seshui').is_symlink())
+
+    def test_features_are_bounded_owned_boolean_metadata_not_shell(self):
+        self.run_install()
+        features = self.prefix / 'share/seshpeek/v0.3.0/FEATURES'
+        original = features.read_bytes()
+        for value in (b'tui=1\n', b'tui=2\n', b'x' * 1024):
+            features.write_bytes(value)
+            self.run_install('--uninstall', ok=False)
+        features.write_bytes(original)
+        target = self.base / 'foreign-features'
+        features.rename(target)
+        features.symlink_to(target)
+        self.run_install('--uninstall', ok=False)
+        features.unlink()
+        os.link(target, features)
+        self.run_install('--uninstall', ok=False)
+        self.assertTrue((self.prefix / 'bin/seshpeek').exists())
+
+    def replace_binary_asset(self, version, text):
+        name = 'seshpeek-' + version + '-linux-x86_64'
+        (self.assets / name).write_text(text)
+        manifest = self.assets / 'SHA256SUMS'
+        lines = []
+        for line in manifest.read_text().splitlines():
+            checksum, filename = line.split('  ', 1)
+            if filename == name:
+                checksum = hashlib.sha256((self.assets / name).read_bytes()).hexdigest()
+            lines.append(checksum + '  ' + filename)
+        manifest.write_text('\n'.join(lines) + '\n')
+
+    def test_tui_probe_is_bounded_and_dry_run_never_executes_artifact(self):
+        self.run_install()
+        self.assets_for('0.4.0', tui=True)
+        marker = self.base / 'probe-executed'
+        binary = '#!/bin/sh\nif [ "${1-}" = __complete ]; then printf probe > ' + shlex.quote(str(marker)) + '; exec sleep 20; fi\nprintf "seshpeek 0.4.0\\n"\n'
+        self.replace_binary_asset('0.4.0', binary)
+        self.run_install('--update', '--version', '0.4.0', '--dry-run')
+        self.assertFalse(marker.exists())
+        result = self.run_install('--update', '--version', '0.4.0', ok=False)
+        self.assertIn('probe failed or timed out', result.stderr)
+        self.assertTrue(marker.exists())
+        self.assertEqual(self.executable(), 'seshpeek 0.3.0')
+        self.assertFalse((self.prefix / 'bin/seshui').is_symlink())
+        self.assert_no_stage()
+
+    def test_tui_probe_never_runs_before_download_hash_verification(self):
+        self.assets_for('0.4.0', tui=True)
+        marker = self.base / 'unverified-probe'
+        (self.assets / 'seshpeek-0.4.0-linux-x86_64').write_text('#!/bin/sh\nprintf unsafe > ' + shlex.quote(str(marker)) + '\n')
+        self.run_install('--version', '0.4.0', ok=False)
+        self.assertFalse(marker.exists())
+
+    def test_foreign_tui_after_interruption_fails_closed_without_unlink(self):
+        self.run_install()
+        self.assets_for('0.4.0', tui=True)
+        self.fault_wrappers()
+        self.env.update(FAULT_NUMBER='1', FAULT_COUNTER=str(self.base / 'tui-counter'),
+                        FAULT_ACTION='kill', FAULT_SCOPE='tui-alias')
+        self.run_install('--update', '--version', '0.4.0', ok=False)
+        del self.env['FAULT_NUMBER']
+        ui = self.prefix / 'bin/seshui'
+        ui.unlink()
+        ui.write_text('foreign after interrupted install')
+        self.run_install('--update', '--version', '0.4.0', ok=False)
+        self.assertEqual(ui.read_text(), 'foreign after interrupted install')
+        self.assertTrue((self.prefix / 'share/seshpeek/.transaction').exists())
+        ui.unlink()
+        self.run_install('--update', '--version', '0.4.0')
+        self.assertTrue(ui.is_symlink())
+
+    def test_tui_probe_output_limit_is_enforced(self):
+        self.assets_for('0.4.0', tui=True)
+        self.replace_binary_asset('0.4.0', '#!/bin/sh\nprintf "%05000d" 0\n')
+        result = self.run_install('--version', '0.4.0', ok=False)
+        self.assertIn('TUI capability probe', result.stderr)
+        self.assertFalse((self.prefix / 'bin/seshui').is_symlink())
+        self.assert_no_stage()
 
 
 if __name__ == '__main__':

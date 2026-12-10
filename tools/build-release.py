@@ -42,11 +42,18 @@ def config(path):
         raise ValueError('Only the verified linux-x86_64 target may be packaged')
     if value['name'] == value['legacy_name']:
         raise ValueError('Canonical and legacy names must differ')
+    # Older schema-1 releases intentionally have no dedicated TUI identity.
+    if 'tui_name' in value:
+        if not isinstance(value['tui_name'], str) or not re.fullmatch(r'[a-z][a-z0-9-]*', value['tui_name']):
+            raise ValueError('Invalid release field: tui_name')
+        if value['tui_name'] in (value['name'], value['legacy_name']):
+            raise ValueError('TUI, canonical and legacy names must differ')
     return value
 
 
 def installer(value):
     text = (ROOT / 'install.sh.in').read_text()
+    text = text.replace('@TUI@', value.get('tui_name', ''))
     for token, key in [('NAME', 'name'), ('LEGACY', 'legacy_name'),
                        ('VERSION', 'version'), ('REPOSITORY', 'repository')]:
         text = text.replace('@' + token + '@', value[key])
@@ -239,6 +246,14 @@ def main():
             raise ValueError('Release binary --version timed out') from error
         if result.returncode != 0 or result.stdout != f"{value['name']} {value['version']}\n" or result.stderr:
             raise ValueError('Release binary --version does not match canonical name and fixed version')
+        if value.get('tui_name'):
+            try:
+                capability = subprocess.run([str(args.binary.resolve()), '__complete', 'tui'],
+                                            capture_output=True, text=True, timeout=5, check=False)
+            except subprocess.TimeoutExpired as error:
+                raise ValueError('Release binary TUI capability probe timed out') from error
+            if capability.returncode != 0 or capability.stdout != 'tui\n' or capability.stderr:
+                raise ValueError('Release declares tui_name but its binary does not advertise the TUI completion capability')
         args.output.mkdir(parents=True, exist_ok=False)
         stem = f"{value['name']}-{value['version']}-linux-x86_64"
         executable = args.output / stem
@@ -252,7 +267,8 @@ def main():
         (args.output / 'README.txt').write_text(
             f"{value['name']} {value['version']}: linux-x86_64 only.\n"
             'Executable assets are not archives. Run: sh install.sh --artifact-dir /absolute/path/to/assets\n'
-            'Bootstrap: POSIX sh, Linux core utilities, flock, sha256sum or shasum; curl with HTTPS for remote download.\n'
+            'Bootstrap: POSIX sh, Linux core utilities (including timeout), GNU grep, flock, sha256sum or shasum; curl with HTTPS for remote download.\n'
+            'A configured dedicated TUI name is installed as a shared-executable alias only for a verified TUI-capable generation.\n'
             'Verified older generations and small transaction histories are retained until owned-files-only uninstall.\n'
             'Linux kernel >= 5.3 is an API prerequisite (pidfd), not proof of runtime compatibility; sandbox policy may deny APIs.\n'
             'No Python runtime is required. Inspect install.sh before running.\n'
