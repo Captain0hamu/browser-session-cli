@@ -1,4 +1,4 @@
-FROM fedora@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
+FROM fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
 RUN dnf install -y gcc cmake ninja-build pkgconf-pkg-config ca-certificates git \
     sqlite-devel lz4-devel jansson-devel libcurl-devel openssl-devel glib2-devel \
     python3 python3-gobject python3-cryptography dbus-daemon bash zsh fish \
