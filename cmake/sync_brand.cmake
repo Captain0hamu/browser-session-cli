@@ -14,6 +14,21 @@ foreach(pair "name;NAME" "legacy_name;LEGACY" "version;VERSION" "env_prefix;ENV"
   endif()
   set(BS_RELEASE_${variable} "${value}")
 endforeach()
+# Schema 1 metadata predating the separate TUI entrypoint intentionally omits
+# tui_name. Empty generated TUI identity means no dedicated entrypoint, not a
+# claim about executable capabilities; new metadata uses a safe distinct name.
+string(JSON tui_type ERROR_VARIABLE tui_error TYPE "${release}" tui_name)
+if(tui_error)
+  set(BS_RELEASE_TUI "")
+else()
+  string(JSON BS_RELEASE_TUI GET "${release}" tui_name)
+  if(NOT tui_type STREQUAL "STRING" OR NOT BS_RELEASE_TUI MATCHES "^[a-z][a-z0-9-]*$")
+    message(FATAL_ERROR "Invalid release identifier: TUI")
+  endif()
+  if(BS_RELEASE_TUI STREQUAL BS_RELEASE_NAME OR BS_RELEASE_TUI STREQUAL BS_RELEASE_LEGACY)
+    message(FATAL_ERROR "TUI, canonical and legacy entrypoints must differ")
+  endif()
+endif()
 foreach(variable NAME LEGACY RUNTIME)
   if(NOT BS_RELEASE_${variable} MATCHES "^[a-z][a-z0-9-]*$")
     message(FATAL_ERROR "Invalid release identifier: ${variable}")
