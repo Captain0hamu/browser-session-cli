@@ -96,6 +96,15 @@ EOF
     run_logged build cmake --build /work/build -j "${BSESS_TEST_JOBS:-4}"
     run_logged ctest ctest --test-dir /work/build --verbose --output-on-failure
     tail -n 5 /logs/ctest.log
+    if [ -f /etc/fedora-release ]; then
+        {
+            command -v firefox
+            firefox --version
+            command -v geckodriver
+            geckodriver --version
+        } > /logs/browser-versions.txt 2>&1
+        run_logged firefox python3 /work/source/tests/smoke_live.py /work/build/seshpeek --browser firefox
+    fi
     exit 0
 fi
 
@@ -110,6 +119,38 @@ work=$(mktemp -d "$base/distro-$distro.XXXXXX")
 mkdir "$work/context" "$work/source" "$work/logs"
 echo "Gate logs: $work/logs"
 cp "$repo/tools/$distro.Dockerfile" "$work/context/Dockerfile"
+if [ "$distro" = fedora ]; then
+    # Fedora has Firefox RPMs but no geckodriver RPM. These official release asset
+    # API digests pin integrity, not signature/authenticity. Never emulate a CPU.
+    case "$(uname -m)" in
+        x86_64)
+            driver_arch=linux64
+            driver_sha=e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e
+            driver_machine=3e00 ;;
+        aarch64|arm64)
+            driver_arch=linux-aarch64
+            driver_sha=8fd90b951422fbad5b56539fb344dff66eb3f986d615d8d6fde9f1f62dad610c
+            driver_machine=b700 ;;
+        *) echo 'Fedora browser gate requires native x86_64 or aarch64' >&2; exit 1 ;;
+    esac
+    driver_url="https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-$driver_arch.tar.gz"
+    printf 'external_dependency=geckodriver\nversion=0.37.1\nurl=%s\nsha256=%s\n' \
+        "$driver_url" "$driver_sha" > "$work/logs/geckodriver-source.txt"
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 2 \
+        "$driver_url" -o "$work/geckodriver.tar.gz"
+    printf '%s  %s\n' "$driver_sha" "$work/geckodriver.tar.gz" | sha256sum -c -
+    # Extract only the named member to stdout: archive paths never become paths.
+    tar -xzOf "$work/geckodriver.tar.gz" geckodriver > "$work/context/geckodriver"
+    driver_elf=$(od -An -tx1 -N6 "$work/context/geckodriver" | tr -d ' \n')
+    driver_actual_machine=$(od -An -tx1 -j18 -N2 "$work/context/geckodriver" | tr -d ' \n')
+    if [ "$driver_elf" != 7f454c460201 ] || [ "$driver_actual_machine" != "$driver_machine" ]; then
+        echo 'geckodriver ELF architecture does not match native host' >&2
+        exit 1
+    fi
+    printf 'elf_class=ELF64\nelf_endian=little\nelf_machine=%s\n' \
+        "$driver_actual_machine" >> "$work/logs/geckodriver-source.txt"
+    chmod 755 "$work/context/geckodriver"
+fi
 # Copy only Git-visible current files, not ignored browser profiles/build products.
 git -C "$repo" ls-files -z --cached --others --exclude-standard > "$work/files.list"
 tar -C "$repo" --null -T "$work/files.list" -cf "$work/source.tar"
