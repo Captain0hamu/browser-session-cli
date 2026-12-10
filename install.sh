@@ -11,7 +11,8 @@ die() { echo "$NAME installer: $*" >&2; exit 1; }
 usage() {
     echo "Usage: sh install.sh [--prefix PATH] [--version X.Y.Z] [--dry-run]"
     echo "                     [--update | --rollback | --uninstall] [--artifact-dir PATH]"
-    echo "Supported target: linux-x86_64. No sudo, shell or browser configuration changes."
+    echo "                     [--path auto|print|none] [--shell bash|zsh|fish]"
+    echo "PATH defaults to auto; shell defaults to the basename of SHELL. No sudo or browser changes."
     echo "Prerequisite: Linux kernel >= 5.3 (pidfd APIs); version checks do not prove sandbox/runtime compatibility."
     echo "A stable prefix lock and small uninstall receipts are retained under PREFIX/share."
 }
@@ -20,12 +21,14 @@ version=$DEFAULT_VERSION
 mode=install
 dry=no
 artifact_dir=
+path_mode=auto
+path_shell=
 while [ "$#" -gt 0 ]; do
     case $1 in
-        --prefix|--version|--artifact-dir)
+        --prefix|--version|--artifact-dir|--path|--shell)
             option=$1; shift
             [ "$#" -gt 0 ] || die "Missing value for $option"
-            case $option in --prefix) prefix=$1;; --version) version=$1;; --artifact-dir) artifact_dir=$1;; esac;;
+            case $option in --prefix) prefix=$1;; --version) version=$1;; --artifact-dir) artifact_dir=$1;; --path) path_mode=$1;; --shell) path_shell=$1;; esac;;
         --update|--rollback|--uninstall)
             [ "$mode" = install ] || die 'Choose only one lifecycle operation'
             mode=${1#--};;
@@ -35,6 +38,8 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
+case $path_mode in auto|print|none) ;; *) die 'PATH mode must be auto, print or none';; esac
+case $path_shell in ''|bash|zsh|fish) ;; *) die 'Shell must be bash, zsh or fish';; esac
 while [ "$prefix" != / ] && [ "${prefix%/}" != "$prefix" ]; do prefix=${prefix%/}; done
 while [ -n "$artifact_dir" ] && [ "$artifact_dir" != / ] && [ "${artifact_dir%/}" != "$artifact_dir" ]; do artifact_dir=${artifact_dir%/}; done
 valid_version() {
@@ -47,7 +52,7 @@ valid_version "$version" || die 'Version must be a fixed numeric X.Y.Z'
 command -v uname >/dev/null 2>&1 || die 'Missing dependency: uname'
 target=$(uname -s)-$(uname -m)
 [ "$target" = Linux-x86_64 ] || die "Unsupported target: $target (supported: linux-x86_64)"
-for cmd in uname id stat dirname mkdir rmdir mktemp mv cp chmod ln readlink rm cmp cat flock; do
+for cmd in uname id stat dirname mkdir rmdir mktemp mv cp chmod ln readlink rm cmp cat flock grep dd; do
     command -v "$cmd" >/dev/null 2>&1 || die "Missing dependency: $cmd"
 done
 if command -v sha256sum >/dev/null 2>&1; then hash_tool=sha256sum
@@ -85,6 +90,7 @@ uid=$(id -u)
 # Reject symlinks in every component, foreign owners and writable non-sticky ancestors.
 # No privilege boundary against a malicious process running as this same user is claimed.
 safe_path() {
+    if printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]'; then die 'Control characters in paths are not supported'; fi
     case $1 in /*) ;; *) die 'Paths must be absolute';; esac
     case $1 in *'
 '*|*'\'*|*'/../'*|*/..|*'/./'*|*/.|*'//'*) die 'Unsafe path';; esac
@@ -113,6 +119,8 @@ asset=$NAME-$version-linux-x86_64
 url=https://github.com/$REPOSITORY/releases/download/v$version
 stage=
 retirement_draft=
+path_tmp=
+path_state_tmp=
 locked=no
 cleanup_stage() {
     if [ -n "$stage" ] && [ -d "$stage" ] && [ ! -L "$stage" ]; then
@@ -131,6 +139,11 @@ cleanup() {
         ( trap - 0 HUP INT TERM; set -e; recover_transaction ) || echo "$NAME installer: recovery pending; retry after fixing the I/O error" >&2
     fi
     cleanup_stage
+    if [ -n "$path_tmp" ]; then rm -f "$path_tmp"; fi
+    if [ -n "$path_state_tmp" ] && [ -d "$path_state_tmp" ] && [ ! -L "$path_state_tmp" ]; then
+        for f in SNIPPET BLOCK RC1 RC2 MANIFEST; do rm -f "$path_state_tmp/$f"; done
+        rmdir "$path_state_tmp" 2>/dev/null || :
+    fi
     if [ -n "$retirement_draft" ] && [ -d "$retirement_draft" ] && [ ! -L "$retirement_draft" ]; then
         rm -f "$retirement_draft/RECORD" "$retirement_draft/SHA256"
         rmdir "$retirement_draft" 2>/dev/null || :
@@ -476,10 +489,256 @@ finish_retirement() {
     # Retain the complete small receipt: deleting it in pieces would itself need
     # another recovery journal. It contains only public artifact hashes/paths.
 }
+shell_quote() {
+    quote_rest=$1
+    printf "'"
+    while :; do
+        case $quote_rest in
+            *"'"*) printf '%s%s' "${quote_rest%%\'*}" "'\\''"; quote_rest=${quote_rest#*\'};;
+            *) printf "%s'" "$quote_rest"; break;;
+        esac
+    done
+}
+text_digest() {
+    if [ "$hash_tool" = sha256sum ]; then result=$(printf '%s\n' "$1" | sha256sum) || return 1
+    else result=$(printf '%s\n' "$1" | shasum -a 256) || return 1; fi
+    printf '%s\n' "${result%% *}"
+}
+path_setup() {
+    p_backend=$1
+    case $prefix in *:*) die 'A PATH directory cannot contain a colon; use --path none';; esac
+    p_state=$prefix/share/.$NAME-path-$p_backend
+    p_id=$(text_digest "$prefix") || die 'Cannot hash PATH ownership identity'
+    p_begin="# >>> $NAME PATH $p_id >>>"
+    p_end="# <<< $NAME PATH $p_id <<<"
+    p_qbin=$(shell_quote "$prefix/bin")
+    p_qsnippet=$(shell_quote "$p_state/SNIPPET")
+    if [ "$p_backend" = fish ]; then
+        p_snippet=$(printf '%s\n' "if not contains -- $p_qbin \$PATH" "    set -gx PATH $p_qbin \$PATH" end)
+        p_source="if test -r $p_qsnippet; source $p_qsnippet; end"
+    else
+        p_snippet=$(printf '%s\n' 'case ":${PATH-}:" in' "    *:$p_qbin:*) ;;" "    *) PATH=$p_qbin\${PATH:+\":\$PATH\"} ;;" esac 'export PATH')
+        p_source="if [ -r $p_qsnippet ]; then . $p_qsnippet; fi"
+    fi
+    p_block=$(printf '\n%s\n%s\n%s\n' "$p_begin" "$p_source" "$p_end")
+}
+path_manifest() {
+    for p_manifest_field in SNIPPET BLOCK RC1 RC2; do
+        case $p_manifest_field in SNIPPET) p_manifest_value=$p_snippet;; BLOCK) p_manifest_value=$p_block;; RC1) p_manifest_value=$p_rc1;; RC2) p_manifest_value=$p_rc2;; esac
+        p_manifest_hash=$(text_digest "$p_manifest_value") || return 1
+        printf '%s  %s\n' "$p_manifest_hash" "$p_manifest_field" || return 1
+    done
+}
+path_state_validate() {
+    [ -d "$p_state" ] && [ ! -L "$p_state" ] && [ "$(stat -c %u "$p_state")" = "$uid" ] && [ "$(stat -c %a "$p_state")" = 700 ] || die 'Unsafe managed PATH state'
+    p_count=0
+    for p_file in "$p_state"/* "$p_state"/.[!.]* "$p_state"/..?*; do
+        [ -e "$p_file" ] || [ -L "$p_file" ] || continue
+        case ${p_file##*/} in SNIPPET|BLOCK|RC1|RC2|MANIFEST) ;; *) die 'Foreign managed PATH state file';; esac
+        private_file "$p_file" 8192
+        p_count=$((p_count + 1))
+    done
+    for p_required in BLOCK RC1 RC2 MANIFEST; do private_file "$p_state/$p_required" 8192; done
+    [ "$p_count" = 4 ] || [ "$p_count" = 5 ] || die 'Incomplete managed PATH state'
+    p_rc1=$(cat "$p_state/RC1"); p_rc2=$(cat "$p_state/RC2")
+    [ -n "$p_rc1" ] && [ -n "$p_rc2" ] && [ "$p_rc1" != "$p_rc2" ] || die 'Invalid managed PATH startup records'
+    for p_field in BLOCK RC1 RC2; do
+        case $p_field in BLOCK) p_value=$p_block;; RC1) p_value=$p_rc1;; RC2) p_value=$p_rc2;; esac
+        p_actual_hash=$(digest "$p_state/$p_field") || die 'Cannot hash PATH metadata'
+        p_expected_hash=$(text_digest "$p_value") || die 'Cannot hash expected PATH metadata'
+        [ "$p_actual_hash" = "$p_expected_hash" ] || die 'Modified managed PATH metadata'
+    done
+    if [ -e "$p_state/SNIPPET" ] || [ -L "$p_state/SNIPPET" ]; then
+        p_actual_hash=$(digest "$p_state/SNIPPET") || die 'Cannot hash PATH snippet'
+        p_expected_hash=$(text_digest "$p_snippet") || die 'Cannot hash expected PATH snippet'
+        [ "$p_actual_hash" = "$p_expected_hash" ] || die 'Modified managed PATH snippet'
+    fi
+    p_expected_manifest=$(path_manifest) || die 'Cannot hash PATH ownership manifest'
+    [ "$(cat "$p_state/MANIFEST")" = "$p_expected_manifest" ] || die 'Modified managed PATH ownership manifest'
+    p_owned=yes
+}
+safe_rc() {
+    safe_path "$(dirname "$1")"
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = "$uid" ] && [ "$(stat -c %h "$1")" = 1 ] || die 'Unsafe shell startup file (symlink, owner, hardlink or type); use --path print or --path none'
+        p_permissions=$(stat -c %a "$1")
+        [ "$((0$p_permissions & 0022))" = 0 ] || die 'Writable untrusted shell startup file; use --path print'
+        [ "$((0$p_permissions & 0200))" != 0 ] || die 'Read-only shell startup file; use --path print or --path none'
+        [ "$(stat -c %s "$1")" -le 1048576 ] || die 'Shell startup file exceeds the 1 MiB safety limit'
+    fi
+}
+rc_signature() {
+    safe_rc "$1"
+    if [ -e "$1" ]; then
+        p_rc_stat=$(stat -c '%d:%i:%s:%a:%y:%z' "$1") || return 1
+        p_rc_hash=$(digest "$1") || return 1
+        printf '%s:%s\n' "$p_rc_stat" "$p_rc_hash"
+    else printf 'absent\n'; fi
+}
+marker_offset() {
+    if p_match=$(LC_ALL=C grep -a -F -x -b -- "$1" "$2"); then
+        case $p_match in *'
+'*) die 'Duplicate managed PATH markers';; esac
+        printf '%s\n' "${p_match%%:*}"
+    else
+        p_status=$?
+        [ "$p_status" = 1 ] || die 'Cannot inspect shell startup file'
+        printf '%s\n' -
+    fi
+}
+path_block_position() {
+    safe_rc "$1"
+    if [ ! -e "$1" ]; then printf '%s\n' -; return; fi
+    p_first=$(marker_offset "$p_begin" "$1") || return 1
+    p_last=$(marker_offset "$p_end" "$1") || return 1
+    if [ "$p_first:$p_last" = '-:-' ]; then printf '%s\n' -; return; fi
+    [ "$p_owned" = yes ] || die 'Foreign PATH block exists without installer ownership records'
+    [ "$p_first" != - ] && [ "$p_last" != - ] && [ "$p_first" -gt 0 ] && [ "$p_last" -gt "$p_first" ] || die 'Modified managed PATH block; refusing startup changes'
+    p_start=$((p_first - 1))
+    p_length=$(stat -c %s "$p_state/BLOCK")
+    dd if="$1" bs=65536 skip="$p_start" count="$p_length" iflag=skip_bytes,count_bytes status=none | cmp -s - "$p_state/BLOCK" || die 'Modified managed PATH block; refusing startup changes'
+    printf '%s\n' "$p_start"
+}
+path_select_rc() {
+    safe_path "$HOME"
+    case $p_backend in
+        bash)
+            p_rc1=$HOME/.bashrc; p_rc2=$HOME/.profile
+            for p_candidate in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+                if [ -e "$p_candidate" ] || [ -L "$p_candidate" ]; then p_rc2=$p_candidate; break; fi
+            done;;
+        zsh) p_rc1=${ZDOTDIR:-$HOME}/.zshrc; p_rc2=${ZDOTDIR:-$HOME}/.zprofile;;
+        fish) p_rc1=${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish; p_rc2=-;;
+    esac
+}
+path_preflight() {
+    p_backend=$path_shell
+    if [ -z "$p_backend" ]; then p_backend=${SHELL-}; p_backend=${p_backend##*/}; fi
+    if [ "$path_mode" != none ]; then case $prefix in *:*) die 'A PATH directory cannot contain a colon; use --path none';; esac; fi
+    case $p_backend in bash|zsh|fish) ;; *) p_backend=;; esac
+    [ "$path_mode" = auto ] && [ -n "$p_backend" ] || return 0
+    path_setup "$p_backend"
+    path_select_rc
+    p_desired1=$p_rc1; p_desired2=$p_rc2
+    p_owned=no
+    if [ -e "$p_state" ] || [ -L "$p_state" ]; then
+        path_state_validate
+        [ "$p_rc1:$p_rc2" = "$p_desired1:$p_desired2" ] || die 'Shell startup selection changed since PATH setup; use --path print or --path none'
+    fi
+    p_sig1=$(rc_signature "$p_rc1") || return 1
+    path_block_position "$p_rc1" >/dev/null
+    p_sig2=-
+    if [ "$p_rc2" != - ]; then p_sig2=$(rc_signature "$p_rc2") || return 1; path_block_position "$p_rc2" >/dev/null; fi
+}
+path_write_rc() {
+    p_target=$1; p_action=$2; p_expected=$3
+    [ "$(rc_signature "$p_target")" = "$p_expected" ] || die 'Shell startup file changed during installation; refusing overwrite'
+    p_position=$(path_block_position "$p_target") || return 1
+    if [ "$p_action:$p_position" = remove:- ] || { [ "$p_action" = append ] && [ "$p_position" != - ]; }; then return 0; fi
+    mkdir -p "$(dirname "$p_target")"
+    safe_path "$(dirname "$p_target")"
+    path_tmp=$(mktemp "$(dirname "$p_target")/.$NAME-path.XXXXXXXX")
+    if [ "$p_action" = append ]; then
+        if [ -e "$p_target" ]; then cat "$p_target" > "$path_tmp" || return 1; fi
+        cat "$p_state/BLOCK" >> "$path_tmp" || return 1
+    else
+        p_length=$(stat -c %s "$p_state/BLOCK")
+        dd if="$p_target" bs=65536 count="$p_position" iflag=count_bytes status=none > "$path_tmp" || return 1
+        # If a user appended content after our block, do not merge that content
+        # into an originally unterminated preceding line when removing the block.
+        if [ "$p_position" -gt 0 ] && [ "$(stat -c %s "$p_target")" -gt "$((p_position + p_length))" ]; then
+            p_lastbyte=$(dd if="$p_target" bs=65536 skip="$((p_position - 1))" count=1 iflag=skip_bytes,count_bytes status=none || exit 1; printf .) || return 1
+            if [ "$p_lastbyte" != "$(printf '\n.')" ]; then printf '\n' >> "$path_tmp"; fi
+        fi
+        dd if="$p_target" bs=65536 skip="$((p_position + p_length))" iflag=skip_bytes status=none >> "$path_tmp" || return 1
+    fi
+    if [ -e "$p_target" ]; then
+        # GNU cp's mode preservation includes ACLs; retain owner/group and
+        # extended attributes too, or fail before replacing the user's file.
+        cp --attributes-only --preserve=mode,ownership,xattr -- "$p_target" "$path_tmp" || return 1
+    else chmod 600 "$path_tmp" || return 1; fi
+    # Optimistic content/inode/mode check, under the prefix installer lock. No
+    # privilege boundary against a malicious same-UID editor racing rename.
+    [ "$(rc_signature "$p_target")" = "$p_expected" ] || die 'Shell startup file changed during installation; refusing overwrite'
+    mv -T "$path_tmp" "$p_target" || return 1
+    path_tmp=
+}
+path_instructions() {
+    if [ -n "$p_backend" ]; then
+        path_setup "$p_backend"
+        if [ "$path_mode" = auto ]; then
+            echo "PATH configured for $p_backend. Open a new terminal, or run in your current $p_backend shell:"
+            if [ "$p_backend" = fish ]; then printf 'source %s\n' "$p_qsnippet"; else printf '. %s\n' "$p_qsnippet"; fi
+        else
+            echo "Manual $p_backend PATH command (no startup files changed):"
+            printf '%s\n' "$p_snippet"
+        fi
+    else
+        echo 'PATH not persisted: SHELL is unsupported or unset; choose --shell bash|zsh|fish.'
+        echo "Run directly: $(shell_quote "$prefix/bin/$NAME")"
+        echo 'For Bash/Zsh use the following command; for Fish use the separately labelled command:'
+        path_setup bash; printf '%s\n' "$p_snippet"
+        path_setup fish; printf 'Fish:\n%s\n' "$p_snippet"
+    fi
+    echo 'A child installer cannot change its parent shell environment.'
+}
+path_apply() {
+    if [ "$path_mode" = none ]; then echo 'PATH setup disabled (--path none); no startup files changed.'; return; fi
+    if [ "$path_mode" != auto ] || [ -z "$p_backend" ]; then path_instructions; return; fi
+    if [ "$p_owned" = yes ]; then
+        p_apply1=$p_rc1; p_apply2=$p_rc2
+        path_state_validate
+        [ "$p_rc1:$p_rc2" = "$p_apply1:$p_apply2" ] || die 'Managed PATH startup records changed during installation'
+    fi
+    [ "$(rc_signature "$p_rc1")" = "$p_sig1" ] || die 'Shell startup file changed during installation; use --update to retry PATH setup'
+    if [ "$p_rc2" != - ]; then [ "$(rc_signature "$p_rc2")" = "$p_sig2" ] || die 'Shell startup file changed during installation; refusing overwrite'; fi
+    if [ "$p_owned" = no ]; then
+        path_state_tmp=$(mktemp -d "$prefix/share/.$NAME-path-stage.XXXXXXXX")
+        printf '%s\n' "$p_snippet" > "$path_state_tmp/SNIPPET"
+        printf '%s\n' "$p_block" > "$path_state_tmp/BLOCK"
+        printf '%s\n' "$p_rc1" > "$path_state_tmp/RC1"
+        printf '%s\n' "$p_rc2" > "$path_state_tmp/RC2"
+        path_manifest > "$path_state_tmp/MANIFEST"
+        [ ! -e "$p_state" ] && [ ! -L "$p_state" ] || die 'PATH ownership state appeared during installation'
+        mv -T "$path_state_tmp" "$p_state"
+        path_state_tmp=
+        p_owned=yes
+    elif [ ! -e "$p_state/SNIPPET" ]; then
+        path_tmp=$(mktemp "$prefix/share/.$NAME-path-snippet.XXXXXXXX")
+        printf '%s\n' "$p_snippet" > "$path_tmp"
+        mv -T "$path_tmp" "$p_state/SNIPPET"
+        path_tmp=
+    fi
+    path_write_rc "$p_rc1" append "$p_sig1"
+    if [ "$p_rc2" != - ]; then path_write_rc "$p_rc2" append "$p_sig2"; fi
+    path_instructions
+}
+path_remove_backend() {
+    path_setup "$1"
+    [ -e "$p_state" ] || [ -L "$p_state" ] || return 0
+    path_state_validate
+    p_sig1=$(rc_signature "$p_rc1") || return 1
+    path_block_position "$p_rc1" >/dev/null || return 1
+    p_sig2=-
+    if [ "$p_rc2" != - ]; then p_sig2=$(rc_signature "$p_rc2") || return 1; path_block_position "$p_rc2" >/dev/null || return 1; fi
+    path_write_rc "$p_rc1" remove "$p_sig1" || return 1
+    if [ "$p_rc2" != - ]; then path_write_rc "$p_rc2" remove "$p_sig2" || return 1; fi
+    path_state_validate
+    if [ -f "$p_state/SNIPPET" ]; then rm "$p_state/SNIPPET" || return 1; fi
+    echo "Removed owned $1 PATH blocks/snippet; small ownership records retained."
+}
+path_remove_all() {
+    [ "$path_mode" = auto ] || { echo 'PATH startup cleanup skipped (--path print/none).'; return 0; }
+    for p_cleanup_backend in bash zsh fish; do
+        if ( trap - 0 HUP INT TERM; path_tmp=; trap 'if [ -n "$path_tmp" ]; then rm -f "$path_tmp"; fi' 0; path_remove_backend "$p_cleanup_backend" ); then :
+        else echo "$NAME installer: PATH cleanup refused for $p_cleanup_backend; modified/unsafe user files and snippet were preserved" >&2; fi
+    done
+}
 existing=no
 if [ -e "$root" ]; then
     [ "$(stat -c %u "$root")" = "$uid" ] && [ "$(stat -c %a "$root")" = 700 ] || die 'Install state must be private and user-owned'
 fi
+case $mode in install|update) path_preflight;; esac
 if [ "$dry" = yes ]; then
     if [ -e "$root/.retire" ] || [ -L "$root/.retire" ]; then
         validate_retirement
@@ -492,6 +751,7 @@ if [ "$dry" = yes ]; then
     echo "Dry run: $mode $NAME $version for linux-x86_64 in $prefix"
     echo "Fixed release URL: $url/$asset"
     echo 'Unsigned SHA256SUMS verifies integrity, not signer authenticity.'
+    echo "Dry run PATH mode: $path_mode; no shell startup files changed."
     exit 0
 fi
 mkdir -p "$prefix/bin" "$prefix/share"
@@ -517,7 +777,7 @@ if [ -e "$root/.retire" ] || [ -L "$root/.retire" ]; then
     root=$canonical_root
 fi
 if [ ! -e "$root" ]; then
-    if [ "$mode" = uninstall ]; then echo "No owned $NAME installation remains; uninstall receipts retained."; exit 0; fi
+    if [ "$mode" = uninstall ]; then path_remove_all; echo "No owned $NAME installation remains; uninstall receipts retained."; exit 0; fi
     [ "$mode" = install ] || die 'No owned installation found'
     mkdir "$root"
 fi
@@ -569,6 +829,7 @@ case $mode in
         prepare_retirement
         cut_over_retirement
         finish_retirement
+        path_remove_all
         echo "Uninstalled owned $NAME files; runtime and browser data untouched."
         echo "Stable bootstrap lock and bounded uninstall receipts retained under $prefix/share."
         exit 0;;
@@ -582,6 +843,11 @@ case $mode in
         echo "Rolled back to ${previous#v}"
         exit 0;;
 esac
+if [ "v$version" = "$current" ] && [ "$mode" = update ]; then
+    path_apply
+    echo "$NAME $version is already installed; PATH setup checked."
+    exit 0
+fi
 [ "v$version" != "$current" ] && [ "v$version" != "$previous" ] || die 'Version already retained; use --rollback or choose a new version'
 if [ -z "$artifact_dir" ]; then command -v curl >/dev/null 2>&1 || die 'Missing dependency: curl'; fi
 fetch() {
@@ -634,4 +900,4 @@ fi
 archive_journal
 echo "Installed $NAME $version in $prefix/bin (legacy alias: $LEGACY)."
 echo 'Unsigned SHA256SUMS verified integrity, not signer authenticity.'
-echo "Add $prefix/bin to PATH yourself if needed; no shell files were changed."
+path_apply

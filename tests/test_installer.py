@@ -26,7 +26,9 @@ class InstallerTests(unittest.TestCase):
         self.assets.mkdir()
         self.tools = self.base / 'tools'
         self.tools.mkdir()
-        self.env = dict(os.environ, HOME=str(self.base), PATH=str(self.tools) + os.pathsep + os.environ['PATH'])
+        self.env = dict(os.environ, HOME=str(self.base), SHELL='', XDG_CONFIG_HOME=str(self.base / '.config'),
+                        PATH=str(self.tools) + os.pathsep + os.environ['PATH'])
+        self.env.pop('ZDOTDIR', None)
         self.script = self.base / 'install.sh'
         text = (ROOT / 'install.sh.in').read_text()
         for key, value in {'NAME': 'seshpeek', 'LEGACY': 'bsess', 'VERSION': '0.3.0', 'REPOSITORY': 'Captain0hamu/seshpeek'}.items():
@@ -278,7 +280,7 @@ shutil.copyfile(pathlib.Path(os.environ['ASSETS']) / name, args[args.index('--ou
             self.assertTrue(args[-1].startswith('https://github.com/Captain0hamu/seshpeek/releases/download/v0.3.0/'))
 
     def restricted_tools(self, omitted=()):
-        for command in ('uname', 'id', 'stat', 'dirname', 'mkdir', 'rmdir', 'mktemp', 'mv', 'cp', 'chmod', 'ln', 'readlink', 'rm', 'cmp', 'cat', 'flock', 'sha256sum', 'shasum'):
+        for command in ('uname', 'id', 'stat', 'dirname', 'mkdir', 'rmdir', 'mktemp', 'mv', 'cp', 'chmod', 'ln', 'readlink', 'rm', 'cmp', 'cat', 'flock', 'grep', 'dd', 'sha256sum', 'shasum'):
             location = shutil.which(command)
             if location and command not in omitted:
                 (self.tools / command).symlink_to(location)
@@ -638,6 +640,248 @@ sys.exit(result.returncode)
 
     def test_empty_uninstall_reservation_is_preserved_without_blocking(self):
         self.run_install()
+
+    def path_state(self, backend):
+        return self.prefix / ('share/.seshpeek-path-' + backend)
+
+    def shell_executable(self, backend):
+        executable = os.environ.get('TEST_' + backend.upper()) or shutil.which(backend)
+        if not executable:
+            self.skipTest(backend + ' unavailable; set TEST_' + backend.upper() + ' to exercise the real shell')
+        return executable
+
+    def exercise_real_path_shell(self, backend):
+        executable = self.shell_executable(backend)
+        self.prefix = self.base / (backend + " prefix 'spaces [x]*")
+        self.env['SHELL'] = '/synthetic/bin/' + backend
+        self.env['ZDOTDIR'] = str(self.base / "zsh config 'quoted")
+        self.env['XDG_CONFIG_HOME'] = str(self.base / "fish config 'quoted")
+        result = self.run_install()
+        self.assertIn('cannot change its parent shell', result.stdout)
+        state = self.path_state(backend)
+        rc1 = Path((state / 'RC1').read_text().strip())
+        rc2 = (state / 'RC2').read_text().strip()
+        before = rc1.read_bytes()
+        self.run_install('--update')
+        self.assertEqual(rc1.read_bytes(), before)
+        if backend == 'bash':
+            command = [executable, '--noprofile', '--rcfile', str(rc1), '-ic', 'command -v seshpeek']
+        else:
+            command = [executable, '-ic', 'command -v seshpeek']
+        process = subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn(str(self.prefix / 'bin/seshpeek'), process.stdout.splitlines())
+        snippet = shlex.quote(str(state / 'SNIPPET'))
+        if backend == 'fish':
+            code = f"source {snippet}; source {snippet}; printf '%s\\n' $PATH"
+        else:
+            code = f". {snippet}; . {snippet}; printf '%s\\n' \"$PATH\""
+        process = subprocess.run([executable, '-c', code], env=self.env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        entries = process.stdout.splitlines() if backend == 'fish' else process.stdout.strip().split(':')
+        self.assertEqual(entries.count(str(self.prefix / 'bin')), 1)
+        self.assertIn(str(self.tools), entries)
+        self.run_install('--uninstall')
+        self.assertEqual(rc1.read_bytes(), b'')
+        if rc2 != '-':
+            self.assertEqual(Path(rc2).read_bytes(), b'')
+        self.assertFalse((state / 'SNIPPET').exists())
+        self.run_install()
+        self.assertEqual(rc1.read_bytes(), before)
+
+    def test_real_bash_startup_path_and_single_quote_prefix(self):
+        self.exercise_real_path_shell('bash')
+
+    def test_real_zsh_startup_path_and_single_quote_prefix(self):
+        self.exercise_real_path_shell('zsh')
+
+    def test_real_fish_startup_path_and_single_quote_prefix(self):
+        self.exercise_real_path_shell('fish')
+
+    def test_path_preserves_original_bytes_permissions_and_appended_edits(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        original = b'# foreign block\n# existing byte: \xff\nexport USER_SETTING=1\n'
+        rc.write_bytes(original)
+        rc.chmod(0o640)
+        group = rc.stat().st_gid
+        attribute = False
+        try:
+            os.setxattr(rc, b'user.seshpeek_fixture', b'preserve-me')
+            attribute = True
+        except (AttributeError, OSError):
+            pass
+        profile = self.base / '.bash_login'
+        profile.write_text('# selected login profile\n')
+        self.run_install()
+        self.assertEqual(rc.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(rc.stat().st_gid, group)
+        if attribute:
+            self.assertEqual(os.getxattr(rc, b'user.seshpeek_fixture'), b'preserve-me')
+        self.assertEqual((self.path_state('bash') / 'RC2').read_text().strip(), str(profile))
+        self.assertFalse((self.base / '.profile').exists())
+        tail = b'export USER_APPENDED=2\n'
+        with rc.open('ab') as stream:
+            stream.write(tail)
+        self.run_install('--uninstall')
+        self.assertEqual(rc.read_bytes(), original + tail)
+        self.assertEqual(profile.read_text(), '# selected login profile\n')
+        self.assertEqual(rc.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(rc.stat().st_gid, group)
+        if attribute:
+            self.assertEqual(os.getxattr(rc, b'user.seshpeek_fixture'), b'preserve-me')
+
+    def test_path_removal_preserves_unterminated_line_and_user_separator(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        original = b'export USER_SETTING=1'
+        rc.write_bytes(original)
+        self.run_install()
+        self.run_install('--uninstall')
+        self.assertEqual(rc.read_bytes(), original)
+        self.run_install()
+        with rc.open('ab') as stream:
+            stream.write(b'export USER_APPENDED=2\n')
+        self.run_install('--uninstall')
+        self.assertEqual(rc.read_bytes(), original + b'\nexport USER_APPENDED=2\n')
+
+    def test_path_none_print_and_dry_run_do_not_edit_startup_files(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        rc.write_text('# untouched startup\n')
+        self.run_install('--dry-run')
+        self.assertFalse(self.prefix.exists())
+        for mode in ('none', 'print'):
+            self.run_install('--path', mode)
+            self.assertEqual(rc.read_text(), '# untouched startup\n')
+            self.assertFalse(self.path_state('bash').exists())
+            self.run_install('--uninstall', '--path', mode)
+        self.assertFalse((self.base / '.profile').exists())
+
+    def test_unsupported_shell_is_manual_and_override_is_explicit(self):
+        self.env['SHELL'] = '/bin/unsupported-shell'
+        self.assertIn('SHELL is unsupported or unset', self.run_install().stdout)
+        self.assertFalse((self.base / '.bashrc').exists())
+        self.run_install('--update', '--shell', 'bash')
+        self.assertTrue((self.base / '.bashrc').exists())
+        self.run_install('--path', 'bad', ok=False)
+        self.run_install('--shell', 'sh', ok=False)
+
+    def test_unsafe_shell_startup_files_are_refused_before_install(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        foreign = self.base / 'foreign-startup'
+        foreign.write_text('# do not overwrite\n')
+        rc.symlink_to(foreign)
+        self.run_install(ok=False)
+        rc.unlink()
+        os.link(foreign, rc)
+        self.run_install(ok=False)
+        rc.unlink()
+        rc.mkdir()
+        self.run_install(ok=False)
+        rc.rmdir()
+        rc.write_text('# writable unsafe\n')
+        rc.chmod(0o666)
+        self.run_install(ok=False)
+        rc.chmod(0o400)
+        self.run_install(ok=False)
+        self.assertFalse(self.prefix.exists())
+        self.assertEqual(foreign.read_text(), '# do not overwrite\n')
+        # Home Manager's symlinked rc is intentionally a manual/print case.
+        rc.unlink()
+        rc.symlink_to(foreign)
+        self.run_install('--path', 'print')
+        self.assertTrue(rc.is_symlink())
+
+    def test_modified_owned_path_block_is_preserved_on_uninstall(self):
+        self.env['SHELL'] = '/bin/bash'
+        self.run_install()
+        rc = self.base / '.bashrc'
+        rc.write_text(rc.read_text().replace('then . ', 'then : user_changed; . '))
+        changed = rc.read_bytes()
+        snippet = self.path_state('bash') / 'SNIPPET'
+        self.run_install('--update', ok=False)
+        result = self.run_install('--uninstall')
+        self.assertIn('PATH cleanup refused', result.stderr)
+        self.assertEqual(rc.read_bytes(), changed)
+        self.assertTrue(snippet.exists())
+
+    def test_modified_snippet_and_unowned_marker_are_not_overwritten(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        marker_id = hashlib.sha256((str(self.prefix) + '\n').encode()).hexdigest()
+        rc.write_text(f'# >>> seshpeek PATH {marker_id} >>>\nforeign content\n')
+        self.run_install(ok=False)
+        self.assertIn('foreign content', rc.read_text())
+        rc.write_text('# original\n')
+        self.run_install()
+        snippet = self.path_state('bash') / 'SNIPPET'
+        snippet.write_text('# user-modified snippet\n')
+        self.run_install('--uninstall')
+        self.assertEqual(snippet.read_text(), '# user-modified snippet\n')
+        self.assertIn('# >>> seshpeek PATH', rc.read_text())
+
+    def test_path_detects_rc_change_during_download_then_repairs_on_update(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        rc.write_text('# before\n')
+        real_cp = shutil.which('cp')
+        wrapper = self.tools / 'cp'
+        wrapper.write_text(f'#!{sys.executable}\nREAL={real_cp!r}\nRC={str(rc)!r}\n' + '''import pathlib, subprocess, sys
+args = sys.argv[1:]
+result = subprocess.run([REAL] + args)
+if pathlib.Path(args[0]).name == 'SHA256SUMS':
+    with open(RC, 'a') as out: out.write('# concurrent user edit\\n')
+sys.exit(result.returncode)
+''')
+        wrapper.chmod(0o755)
+        self.assertIn('changed during installation', self.run_install(ok=False).stderr)
+        self.assertEqual(rc.read_text(), '# before\n# concurrent user edit\n')
+        self.assertEqual(self.executable(), 'seshpeek 0.3.0')
+        wrapper.unlink()
+        self.run_install('--update')
+        self.assertTrue(rc.read_text().startswith('# before\n# concurrent user edit\n'))
+
+    def test_rollback_and_path_none_uninstall_do_not_edit_startup(self):
+        self.env['SHELL'] = '/bin/bash'
+        self.run_install()
+        rc = self.base / '.bashrc'
+        self.assets_for('0.3.1')
+        self.run_install('--update', '--version', '0.3.1')
+        original = rc.read_bytes()
+        self.run_install('--rollback')
+        self.assertEqual(rc.read_bytes(), original)
+        self.run_install('--uninstall', '--path', 'none')
+        self.assertEqual(rc.read_bytes(), original)
+        self.run_install('--uninstall')
+        self.assertEqual(rc.read_bytes(), b'')
+
+    def test_default_local_bin_prefix_and_both_aliases(self):
+        self.env['SHELL'] = '/bin/bash'
+        self.prefix = self.base / '.local'
+        result = subprocess.run(['/bin/sh', str(self.script), '--artifact-dir', str(self.assets)],
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.prefix / 'bin/seshpeek').exists())
+        self.assertTrue((self.prefix / 'bin/bsess').exists())
+        self.assertIn(str(self.prefix / 'bin'), (self.path_state('bash') / 'SNIPPET').read_text())
+        self.run_install('--uninstall')
+
+    def test_foreign_prefix_path_blocks_survive_owned_uninstall(self):
+        self.env['SHELL'] = '/bin/bash'
+        first_prefix = self.prefix
+        self.run_install()
+        second_prefix = self.base / 'second prefix'
+        self.prefix = second_prefix
+        self.run_install()
+        second_block = (self.path_state('bash') / 'BLOCK').read_bytes()
+        self.prefix = first_prefix
+        self.run_install('--uninstall')
+        self.assertEqual((self.base / '.bashrc').read_bytes(), second_block)
+        self.prefix = second_prefix
+        self.assertTrue((self.path_state('bash') / 'SNIPPET').exists())
+        self.run_install('--uninstall')
         reservation = self.prefix / 'share/.seshpeek-retired.ABCDEFGH'
         reservation.mkdir(mode=0o700)
         self.run_install('--uninstall')
