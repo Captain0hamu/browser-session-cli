@@ -1,0 +1,13 @@
+[ ASCII FALLBACK / FUTURE TUI DESIGN SOURCE — NOT A CLI STARTUP BANNER ]
+
+   [ /<>\ ]   SESHPEEK  >_
+   [ \<>/ ]   SCOPE FIRST / INSPECT / EXTRACT
+
+[ UNICODE TERMINAL VARIANT / CELL WIDTH AND FONT REQUIRE VERIFICATION ]
+
+   ⟦ ◈ ⟧  SESHPEEK  ❯_
+           SCOPE FIRST / INSPECT / EXTRACT
+
+Palette: primary #a855f7; highlight #c084fc; background #100b1b.
+No ANSI escapes are stored in this file. No Nerd Font is required.
+Neither variant is connected to the current CLI or a shipped TUI.

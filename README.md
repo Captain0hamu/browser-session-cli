@@ -1,13 +1,6 @@
 # seshpeek
 
-```text
-                 __                     __
-   ________  ___/ /_  ____  ___  ___  / /__
-  / ___/ _ \/ __/ __ \/ __ \/ _ \/ _ \/ //_/
- (__  )  __(__  ) / / / /_/ /  __/  __/ ,<
-/____/\___/____/_/ /_/ .___/\___/\___/_/|_|
-                  /_/
-```
+![seshpeek — purple terminal wordmark with an angular bracketed eye](assets/brand/logo.svg)
 
 **Browser session を、必要な scope だけ。**
 
@@ -20,6 +13,15 @@ Firefox / Google Chrome の tab・Cookie・認証/CSRF 関連候補を調査す�
 候補の根拠と制限を terminal または JSON で確認します。
 
 [Quickstart](#quickstart) · [使い方](#使い方) · [対応状況](#対応状況) · [日本語 reference](docs/CLI.ja.md)
+
+## Features
+
+- **Scope first** — Profile → URL / tab / context を指定。Cookie の domain / path / container / partition を保持。
+- **Session recon** — 認証・CSRF 関連の候補と根拠を確認。抽出と server 上の認証成立は別扱い。
+- **Offline / managed live** — Firefox の保存済み snapshot と専用 browser の BiDi、実 Google Chrome の CDP / 条件付き offline Cookie。
+- **Terminal / JSON** — 短い tab ref、明示的な TTY picker、共有用 `--redact`、ANSI-free JSON / NDJSON。
+- **Native C17** — Nix 不要の CMake build。Linux の検証範囲と macOS arm64 / Intel の実験的 Firefox offline は[対応状況](#対応状況)で区別。
+- **Shell ready** — Bash / Zsh / Fish 補完。旧 `bsess` / flag-only / `extract` も互換入口として維持。
 
 ## Quickstart
 
