@@ -39,7 +39,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig"
+          sqlite_prefix=$(brew --prefix sqlite)
+          curl_prefix=$(brew --prefix curl)
+          openssl_prefix=$(brew --prefix openssl@3)
+          brew_prefix=$(brew --prefix)
+          export PKG_CONFIG_PATH="$sqlite_prefix/lib/pkgconfig:$curl_prefix/lib/pkgconfig:$openssl_prefix/lib/pkgconfig:$brew_prefix/lib/pkgconfig"
           pkg-config --modversion sqlite3 liblz4 jansson libcurl openssl
           cmake -S . -B build-darwin -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
@@ -48,6 +52,23 @@ jobs:
           file build-darwin/seshpeek
       - name: Run configured offline and unavailable-capability gates
         run: ctest --test-dir build-darwin --output-on-failure --no-tests=error
+      - name: Install into a private user prefix and execute from PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/seshpeek-install"
+          cmake --install build-darwin --prefix "$prefix"
+          export PATH="$prefix/bin:$PATH"
+          test "$(command -v seshpeek)" = "$prefix/bin/seshpeek"
+          expected=$(python3 -c 'import json; c=json.load(open("release.json")); print(c["name"]+" "+c["version"])')
+          test "$(seshpeek --version)" = "$expected"
+          test "$(bsess --version)" = "$expected"
+          for name in seshpeek bsess; do
+            test -s "$prefix/share/bash-completion/completions/$name"
+            test -s "$prefix/share/zsh/site-functions/_$name"
+            test -s "$prefix/share/fish/vendor_completions.d/$name.fish"
+          done
+          python3 tests/test_darwin_offline.py "$(command -v seshpeek)"
       - name: Preserve native test evidence (not release artifacts)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
