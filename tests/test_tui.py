@@ -165,10 +165,10 @@ class TUI(unittest.TestCase):
         for secret in SECRETS:
             self.assertFalse(secret in terminal.raw, "Secret appeared without explicit reveal")
 
-    def scroll_to(self, terminal, text):
+    def scroll_to(self, terminal, text, forbidden=(b"TEST-OTHER-SITE",)):
         for _ in range(80):
-            self.assertFalse(b"TEST-OTHER-SITE" in terminal.raw,
-                             "Extraction crossed the selected tab scope")
+            for value in forbidden:
+                self.assertFalse(value in terminal.raw, "Extraction crossed the selected tab scope")
             if text in terminal.screen:
                 return
             terminal.send(b"jjjj")
@@ -185,6 +185,24 @@ class TUI(unittest.TestCase):
         return (self.root / ".mozilla" / "firefox",
                 self.root / "Library" / "Application Support" / "Firefox")
 
+    def install_discovery(self):
+        for root in self.discovery_roots():
+            root.mkdir(parents=True)
+            (root / "profiles.ini").write_text(
+                "[Profile0]\nName=Synthetic PTY\nIsRelative=0\nPath=" + str(self.profile) + "\nDefault=1\n")
+
+    def actions(self, terminal):
+        terminal.ready("Choose extraction item")
+        terminal.expect(lambda s: all(item in s for item in
+                        ("Tab details", "Session candidates", "Cookies")), "extraction choices")
+        self.assert_hidden(terminal)
+
+    def back_to_tabs(self, terminal):
+        terminal.send(b"h")
+        self.actions(terminal)
+        terminal.send(b"h")
+        self.tabs(terminal)
+
     def block_discovery(self):
         for root in self.discovery_roots():
             root.mkdir(parents=True)
@@ -195,14 +213,17 @@ class TUI(unittest.TestCase):
             descriptor = os.open(path, os.O_RDWR | os.O_NONBLOCK)
             self.addCleanup(os.close, descriptor)
 
-    def backend_pid(self, terminal):
+    def backend_pids(self, terminal):
         # Both Darwin and Linux ps support numeric-only pid/ppid output. Never
         # inspect command lines, environment variables, or unrelated profile data.
         result = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True,
                                 text=True, timeout=2, check=True)
-        children = [int(fields[0]) for line in result.stdout.splitlines()
-                    if len(fields := line.split()) == 2
-                    and int(fields[1]) == terminal.process.pid]
+        return [int(fields[0]) for line in result.stdout.splitlines()
+                if len(fields := line.split()) == 2
+                and int(fields[1]) == terminal.process.pid]
+
+    def backend_pid(self, terminal):
+        children = self.backend_pids(terminal)
         self.assertEqual(len(children), 1, "Expected one owned, blocked backend child")
         return children[0]
 
@@ -232,6 +253,8 @@ class TUI(unittest.TestCase):
         for select_key, back_key in ((b"l", b"h"), (b"\r", b"\x1b[D"),
                                      (b"\x1b[C", b"h")):
             t.send(select_key)
+            self.actions(t)
+            t.send(select_key)
             t.ready("Result [REDACTED]")
             t.expect(lambda s: '"title"' in s and '"url"' in s, "selected tab metadata JSON")
             self.assert_hidden(t)
@@ -239,6 +262,8 @@ class TUI(unittest.TestCase):
             t.expect(lambda s: "Use s or c before revealing values" in s,
                      "metadata details cannot reveal secrets")
             self.assert_hidden(t)
+            t.send(back_key)
+            self.actions(t)
             t.send(back_key)
             self.tabs(t)
         t.send(b"q")
@@ -248,6 +273,8 @@ class TUI(unittest.TestCase):
         (self.profile / "cookies.sqlite").rename(self.profile / "cookies.unavailable")
         t = self.start()
         self.tabs(t)
+        t.send(b"l")
+        self.actions(t)
         t.send(b"l")
         t.ready("Result [REDACTED]")
         t.expect(lambda s: '"title"' in s and '"url"' in s, "metadata without cookie database")
@@ -276,28 +303,25 @@ class TUI(unittest.TestCase):
             t.send(b"v")
             t.ready("Result [REDACTED]")
             self.assert_hidden(t)
-            t.send(b"h")
-            self.tabs(t)
+            self.back_to_tabs(t)
         t.send(b"r")
         self.tabs(t)
         t.send(b"s")
         t.ready("Result [REDACTED]")
         self.assert_hidden(t)
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, "TEST-SESSION-ONLY")
         t.send(b"r")
-        t.expect(lambda s: "[idle]" in s and ("Tabs:" in s or "Result [REDACTED]" in s),
-                 "refresh clears revealed values")
-        self.assert_hidden(t)
+        self.tabs(t)
         t.send(b"q")
         t.finish(0)
 
     def test_discovered_profile_enter_and_l(self):
-        for root in self.discovery_roots():
-            root.mkdir(parents=True)
-            (root / "profiles.ini").write_text(
-                "[Profile0]\nName=Synthetic PTY\nIsRelative=0\nPath=" + str(self.profile) + "\nDefault=1\n")
+        self.install_discovery()
         for key in (b"\r", b"l"):
             with self.subTest(key=key):
-                t = self.start(explicit=False)
+                t = self.start("--browser", "firefox", explicit=False)
                 t.ready("Profiles / managed instances")
                 t.expect(lambda s: "Synthetic PTY" in s, "private discovered Firefox profile")
                 self.assert_hidden(t)
@@ -320,6 +344,107 @@ class TUI(unittest.TestCase):
         self.assert_hidden(t)
         t.send(b"v")
         t.expect(lambda s: "[idle]" in s, "safe reveal after failed extraction")
+        self.assert_hidden(t)
+        t.send(b"q")
+        t.finish(0)
+
+    def test_browser_scope_item_flow_and_nested_back(self):
+        self.install_discovery()
+        t = self.start(explicit=False)
+        t.ready("Choose a browser")
+        t.expect(lambda s: "Firefox" in s and "Google Chrome" in s, "browser choices")
+        self.assertEqual(self.backend_pids(t), [], "Browser menu started backend discovery")
+        t.send(b"j")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Google Chrome", s), "Chrome choice selected")
+        t.send(b"k")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Firefox", s), "Firefox choice selected")
+        t.send(b"\r")
+        t.ready("Profiles / managed instances")
+        t.expect(lambda s: "Synthetic PTY" in s, "selected browser's synthetic profile")
+        self.assert_hidden(t)
+        t.send(b"l")
+        self.tabs(t)
+        t.send(b"\r")
+        self.actions(t)
+        t.send(b"l")
+        t.ready("Result [REDACTED]")
+        t.expect(lambda s: '"title"' in s and '"url"' in s, "metadata item result")
+        self.back_to_tabs(t)
+        t.send(b"h")
+        t.ready("Profiles / managed instances")
+        t.send(b"h")
+        t.ready("Choose a browser")
+        self.assert_hidden(t)
+        t.send(b"q")
+        t.finish(0)
+
+    def test_action_menu_preserves_second_tab_scope_and_clears_values(self):
+        t = self.start()
+        self.tabs(t)
+        t.send(b"j")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Second fixture", s), "second tab scope")
+        t.send(b"l")
+        self.actions(t)
+        t.send(b"l")
+        t.ready("Result [REDACTED]")
+        t.expect(lambda s: '"title"' in s and "Second fixture" in s
+                 and "https://other.test/second" in s, "second tab metadata item")
+        self.assert_hidden(t)
+        forbidden = (b"TEST-SESSION-ONLY", b"TEST-CSRF-ONLY", b"TEST-AUTH-ONLY", b"TEST-PREFERENCE")
+        for movement, choice, field in ((b"j", "Session candidates", '"sessions"'),
+                                         (b"\x1b[B\x1b[B", "Cookies", '"cookies"')):
+            t.send(b"h")
+            self.actions(t)
+            t.send(movement)
+            t.expect(lambda s: re.search(r"> [^\r\n]*" + choice, s), "selected extraction item")
+            t.send(b"\r")
+            t.ready("Result [REDACTED]")
+            t.expect(lambda s: field in s, "chosen extraction JSON envelope")
+            self.assert_hidden(t)
+            t.send(b"v")
+            t.ready("Result [VALUES VISIBLE]")
+            self.scroll_to(t, "TEST-OTHER-SITE", forbidden=forbidden)
+        self.back_to_tabs(t)
+        t.expect(lambda s: re.search(r"> [^\r\n]*Second fixture", s), "back preserves chosen tab")
+        t.send(b"k")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Fixture\\x1b", s), "first tab scope restored")
+        t.send(b"e")
+        self.actions(t)
+        t.send(b"jl")
+        t.ready("Result [REDACTED]")
+        self.assert_hidden(t)
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, "TEST-SESSION-ONLY")
+        t.send(b"e")
+        self.actions(t)
+        t.send(b"jl")
+        t.ready("Result [REDACTED]")
+        self.assert_hidden(t)
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, "TEST-SESSION-ONLY")
+        t.send(b"b")
+        t.ready("Choose a browser")
+        self.assert_hidden(t)
+        t.send(b"v")
+        t.ready("Use s or c before revealing values")
+        self.assert_hidden(t)
+        t.send(b"q")
+        t.finish(0)
+
+    def test_browser_choice_defers_fifo_discovery_and_b_cancels(self):
+        self.block_discovery()
+        t = self.start("--timeout-ms", "5000", explicit=False)
+        t.ready("Choose a browser")
+        self.assertEqual(self.backend_pids(t), [], "Discovery started before browser selection")
+        t.send(b"l")
+        t.expect(lambda s: "[working...]" in s and "Loading metadata" in s,
+                 "discovery starts only after browser selection")
+        child = self.backend_pid(t)
+        t.send(b"b")
+        t.ready("Choose a browser")
+        self.assert_reaped(child)
         self.assert_hidden(t)
         t.send(b"q")
         t.finish(0)
@@ -403,7 +528,7 @@ class TUI(unittest.TestCase):
         self.block_discovery()
         for cancel in (b"h", b"\x1b"):
             with self.subTest(cancel=cancel):
-                t = self.start("--timeout-ms", "5000", explicit=False)
+                t = self.start("--browser", "firefox", "--timeout-ms", "5000", explicit=False)
                 t.expect(lambda s: "[working...]" in s and "Loading metadata" in s,
                          "blocked real metadata child")
                 child = self.backend_pid(t)
@@ -428,7 +553,7 @@ class TUI(unittest.TestCase):
 
     def test_backend_deadline_reaps_child_and_allows_refresh(self):
         self.block_discovery()
-        t = self.start("--timeout-ms", "10", explicit=False)
+        t = self.start("--browser", "firefox", "--timeout-ms", "10", explicit=False)
         t.expect(lambda s: "[working...]" in s and "Loading metadata" in s,
                  "real backend before deadline")
         child = self.backend_pid(t)
