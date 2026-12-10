@@ -1,0 +1,89 @@
+#!/bin/sh
+# Native, Nix-free synthetic gate; no browser accounts, host configuration or emulators.
+set -eu
+umask 077
+
+if [ "${1:-}" = --inside ]; then
+    mkdir -p /work/tmp /work/home
+    export TMPDIR=/work/tmp HOME=/work/home
+    cd /work/source
+    {
+        cat /etc/os-release
+        uname -sm
+        cc --version
+        cmake --version
+        python3 --version
+        pkg-config --modversion sqlite3 liblz4 jansson libcurl openssl gio-2.0
+    } > /logs/versions.txt 2>&1
+    (ldd --version || :) > /logs/libc.txt 2>&1
+    if command -v dpkg-query >/dev/null; then
+        dpkg-query -W > /logs/packages.txt
+    elif command -v rpm >/dev/null; then
+        rpm -qa | sort > /logs/packages.txt
+    else
+        apk info -v > /logs/packages.txt
+    fi
+    cat > /work/curl-probe.c <<'EOF'
+#include <curl/curl.h>
+#include <curl/websockets.h>
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    const curl_version_info_data *v = curl_version_info(CURLVERSION_NOW);
+    int ws = 0, wss = 0;
+    for (const char *const *p = v->protocols; *p; p++) {
+        if (!strcmp(*p, "ws")) ws = 1;
+        if (!strcmp(*p, "wss")) wss = 1;
+    }
+    printf("libcurl=%s ws=%d wss=%d\n", v->version, ws, wss);
+    /* API/link availability is distinct from protocol runtime capability. */
+    return curl_ws_meta(NULL) != NULL;
+}
+EOF
+    cc /work/curl-probe.c $(pkg-config --cflags --libs libcurl) -o /work/curl-probe
+    /work/curl-probe > /logs/curl.txt
+    cat /logs/curl.txt
+    run_logged() {
+        label=$1
+        shift
+        if "$@" > "/logs/$label.log" 2>&1; then
+            echo "$label PASS" | tee -a /logs/status.txt
+        else
+            status=$?
+            echo "$label FAIL exit=$status" | tee -a /logs/status.txt
+            tail -n 60 "/logs/$label.log"
+            return "$status"
+        fi
+    }
+    run_logged configure cmake -S . -B /work/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    run_logged build cmake --build /work/build -j "${BSESS_TEST_JOBS:-4}"
+    run_logged ctest ctest --test-dir /work/build --verbose --output-on-failure
+    tail -n 5 /logs/ctest.log
+    exit 0
+fi
+
+case "${1:-}" in
+    ubuntu|fedora|alpine) distro=$1 ;;
+    *) echo "Usage: sh tools/test-distros.sh ubuntu|fedora|alpine" >&2; exit 2 ;;
+esac
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+base=${TMPDIR:-/tmp/opencode}
+mkdir -p "$base"
+work=$(mktemp -d "$base/distro-$distro.XXXXXX")
+mkdir "$work/context" "$work/source" "$work/logs"
+echo "Gate logs: $work/logs"
+cp "$repo/tools/$distro.Dockerfile" "$work/context/Dockerfile"
+# Copy only Git-visible current files, not ignored browser profiles/build products.
+git -C "$repo" ls-files -z --cached --others --exclude-standard > "$work/files.list"
+tar -C "$repo" --null -T "$work/files.list" -cf "$work/source.tar"
+tar -C "$work/source" -xf "$work/source.tar"
+(cd "$work/source" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$work/logs/source-sha256.txt"
+# Container executes as the calling user; the private enclosing directory stays 0700.
+image="seshpeek-$distro-gate:$(basename "$work")"
+docker build --build-arg "RUNNER_UID=$(id -u)" -t "$image" "$work/context" > "$work/logs/image-build.log" 2>&1
+docker image inspect "$image" > "$work/logs/image.json"
+docker run --rm --user "$(id -u):$(id -g)" \
+    --mount "type=bind,src=$work/source,dst=/work/source,readonly" \
+    --mount "type=bind,src=$work/logs,dst=/logs" \
+    "$image" sh /work/source/tools/test-distros.sh --inside
