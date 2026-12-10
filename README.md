@@ -38,7 +38,9 @@ seshpeek --help
 ```
 
 PATH 永続化は [shell 別手順](docs/INSTALL.ja.md#path-を通す) を参照してください。
-開発中の installer 自動設定は0.3.0とは別機能です。
+**開発版 main の installer は PATH 自動設定を実装済み**（既定 `--path auto`）。
+公開0.3.0の script にはないため、version を混同しないでください。
+Home Manager 等で shell 設定を管理する場合は、開発版でも `--path print` / `none` と宣言的な設定を使います。
 
 ### 2. Source → native build / install — Linux
 
@@ -56,7 +58,8 @@ seshpeek --help
 Managed live backend には WebSocket 対応 libcurl と対象 browser、Firefox には geckodriver も必要です。
 通常の native build は依存 library のある環境向けで、単体配布 binary とは別です。
 Source install は shell 設定を変更しません。PATH の永続化は [手動設定](docs/INSTALL.ja.md#path-を通す) へ。
-macOS は移植中で、上記を動作済み手順として案内していません。
+macOS は Firefox offline 限定の実験的 adapter を実装しましたが、native CI は確認待ちです。
+上記を macOS の動作済み手順として案内していません。
 
 ### 3. Nix — 任意
 
@@ -137,7 +140,7 @@ Version と配布 target の正は [release.json](release.json)。移植作業�
 | Linux / Debian x86_64 | 検証済み | Native build・tests・browser / keyring、0.3.0 portable binary の移設 |
 | その他の Linux distro / x86_64 | **IN PROGRESS** | 複数 distro での native / runtime 検証を拡大。包括的な対応保証なし |
 | Linux / aarch64 | **IN PROGRESS** | 移植対象。現在は未対応・未検証 |
-| macOS / arm64・x86_64 | **IN PROGRESS** | 移植対象。現在は未対応・未検証 |
+| macOS / arm64・x86_64 | **IN PROGRESS** | Firefox offline 限定の実験実装。Native CI / 実機検証は未確認、正式対応ではない |
 | Windows | 対象外 | 今回の移植範囲には含めない |
 
 Debian の検証には container を使っており、別 kernel や別 CPU の実機成功を意味しません。

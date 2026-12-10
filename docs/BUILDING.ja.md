@@ -2,6 +2,8 @@
 
 Nix を必須にしない Linux 向け手順。本体は C17、build は CMake 3.20 以降と pkg-config を使う。
 macOS / Linux aarch64 は [移植作業中](GOAL_PORTABILITY.ja.md) で、以下は対応保証ではない。
+Mac 向けは Firefox offline 限定の実験的 CMake adapter（`BSESS_EXPERIMENTAL_DARWIN=ON`）を実装したが、
+native CI / SDK 上の build 成功は未確認。この資料は macOS 向けの動作済み導入手順を提供しない。
 実行結果の正は [検証記録](VALIDATION.ja.md)。
 
 ## 依存 package を入れる
@@ -67,6 +69,12 @@ Install は sudo 不要。`$HOME/.local/bin/seshpeek` と旧名入口 `bsess` �
 [PATH の永続化](INSTALL.ja.md#path-を通す) は別操作。
 また CMake install は installer の所有記録 / update / rollback 管理を使わない。
 同じ prefix で二つの方式を混在させない。
+
+配布用の検証済み assets を使う別経路では、開発版 main の installer に限り
+`--path auto|print|none` と `--shell bash|zsh|fish` を使える。
+[Installer の PATH 設定](INSTALL.ja.md#開発版-main-installer-所有の-path-設定) を参照する。
+これは CMake install に自動適用されず、公開0.3.0の script にも含まれない。
+Home Manager 等で shell 設定を管理する場合は `print` / `none` と手動の宣言的 PATH 設定を使う。
 
 依存 module は `sqlite3 liblz4 jansson libcurl openssl gio-2.0`。
 Managed live は WebSocket 対応の libcurl が必要で、package 名だけから対応を断定しない。

@@ -2,7 +2,7 @@
 
 0.3.0 の対象は Linux x86_64。Tag と公開 release の成立は別で、公開 download / installer の利用可能性は確認待ち。
 ここでは検証済み local assets、公開確認後の導入経路、source install を区別する。
-開発中の PATH 自動設定は、immutable な0.3.0 tag の installer には含まれない。
+開発版 main の PATH 自動設定は実装済みだが、immutable な0.3.0 tag の installer には含まれない。
 実測は [VALIDATION](VALIDATION.ja.md)、旧名互換は [MIGRATION](MIGRATION.ja.md) を参照する。
 
 ## 要件と assets
@@ -11,6 +11,9 @@
   今回の kernel 実測は6.18系。新しい kernel でも seccomp / sandbox policy が API を拒否し得る。
 - Bootstrap は POSIX sh、Linux/GNU 系の core tools（`stat -c` / `mv -T` 等）、`flock`、
   `sha256sum` または `shasum` を使う。HTTPS download 時は curl も必要。
+  開発版 PATH 設定には `cp --attributes-only --preserve=mode,ownership,xattr`、
+  `dd iflag=skip_bytes,count_bytes status=none`、`grep -a -F -x -b` 等も必要。
+  BusyBox の同名 command があるだけでは、この bootstrap の要件を満たすとは限らない。
 - Installed CLI は native executable。Nix / Python / compiler は CLI の runtime 要件ではない。
   Browser / geckodriver / OS key service の要件は [DISTRIBUTION](DISTRIBUTION.ja.md)。
 
@@ -105,13 +108,49 @@ Source install と0.3.0 installer のどちらでも必要に応じて行う。
 手動設定は installer の所有物ではないため、uninstall で自動削除されない。
 Source install は installer を呼ばず、PATH 自動設定も使わない。
 
-### 開発中: installer 所有の PATH 設定
+### 開発版 main: installer 所有の PATH 設定
 
-**実装・検証中。公開0.3.0にはないため、上記0.3.0の実行例には渡さない。**
-開発版で `--path auto|print|none`（既定 `auto`）と、任意の `--shell bash|zsh|fish` を追加する作業を進めている。
-予定する契約は、最小限の所有 block による冪等な設定、`print` は案内のみ、`none` は設定なし、
-`--dry-run` は変更なし、uninstall は検証できた自身の block だけを削除すること。
-対象 shell / rc file の選択、既存設定との競合などの最終挙動は、実装・試験完了後に記載する。
+**実装済み。公開0.3.0の script にはないため、上記0.3.0の実行例には渡さない。**
+開発版の `install.sh --help` で flags を確認し、内容を読んだ上で、手元の検証済み assets を指定する。
+Main の script と0.3.0 tag の script は同じ version 表記でも同一ではない。
+
+```bash
+less ./install.sh
+sh ./install.sh --artifact-dir /absolute/path/to/verified-assets \
+  --prefix "$HOME/.local" --path auto --shell bash --dry-run
+sh ./install.sh --artifact-dir /absolute/path/to/verified-assets \
+  --prefix "$HOME/.local" --path auto --shell bash
+```
+
+| Option | 動作 |
+|---|---|
+| `--path auto` | 既定。対応 shell の startup file に所有 block を冪等に追加する |
+| `--path print` | Startup file を変更せず、手動設定用 command を表示する |
+| `--path none` | PATH 設定を行わない |
+| `--shell bash\|zsh\|fish` | 任意。省略時は `$SHELL` の basename で判定する |
+| `--dry-run` | Startup file を含め、変更しない |
+
+Shell 未設定 / 未対応なら自動編集せず案内する。明示指定が必要なら `--shell` を使う。
+自動設定先は次のとおり。
+
+- Bash: `~/.bashrc` と login profile 一つ。既存の `.bash_profile` → `.bash_login` → `.profile` の順で選び、
+  どれもなければ `.profile` を使う。
+- Zsh: `${ZDOTDIR:-$HOME}/.zshrc` と `.zprofile`。
+- Fish: `${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish`。
+
+設定後は新しい terminal を開くか、installer が表示した現在の shell 向け command を実行してから
+`seshpeek --help` を使う。**子 process の installer は、親 shell の環境を変更できない。**
+
+Home Manager / Nix 等で startup file を管理している場合、symlink を上書きしない。
+`--path print` または `--path none` を選び、表示された PATH 相当を自身の宣言的な設定へ組み込む。
+Symlink、他者所有、hardlink、不正な権限、変更された所有 block 等は自動編集を拒否する。
+拒否を避けるために既存設定を削除したり、symlink を通常 file に置き換えたりしない。
+Prefix / assets 自体の安全な path 検査は `print` / `none` でも維持される。
+
+Rollback は startup file を変更しない。Uninstall の既定 `auto` は検証できた自身の block / snippet のみ除去し、
+周囲のユーザー設定と小さな所有記録を残す。編集済み / unsafe な設定は診断して保持する。
+`--uninstall --path print` / `none` は PATH cleanup も行わない。
+現在開いている shell の PATH は uninstall 後も自動変更されない。
 
 ## 2. 通常の Linux source install
 

@@ -23,7 +23,12 @@ seshpeek --help
 本体は `$HOME/.local/bin/seshpeek`、旧名 `bsess` も維持する。
 Source install は shell startup を変更しない。[PATH の永続化](INSTALL.ja.md#path-を通す) は別操作。
 配布 binary / installer の導入・lifecycle は [導入ガイド](INSTALL.ja.md) を参照する。
-0.3.0 installer も PATH は手動設定。開発中の `--path` 機能と混同しない。
+0.3.0 installer も PATH は手動設定。
+開発版 main の installer は `--path auto|print|none`（既定 `auto`）と
+`--shell bash|zsh|fish` を実装済みだが、公開0.3.0の script には含まれない。
+自動設定後も新しい shell を開くか、表示された現在の shell 向け command を実行する。
+Home Manager 等で管理する symlink 設定は上書きせず、`--path print` / `none` と手動設定を使う。
+詳細は [導入ガイド](INSTALL.ja.md#開発版-main-installer-所有の-path-設定) へ。
 
 Nix は任意の別経路: `nix run . -- --help`、`nix profile install .`、開発は `nix develop`。
 既存 `firefox-local` や NixOS の system 設定は変更しない。
