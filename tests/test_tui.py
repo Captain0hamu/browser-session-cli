@@ -10,6 +10,7 @@ import re
 import select
 import shutil
 import signal
+import sqlite3
 import struct
 import subprocess
 import tempfile
@@ -153,8 +154,8 @@ class TUI(unittest.TestCase):
         self.env.pop("XDG_RUNTIME_DIR", None)
         self.env.pop("NO_COLOR", None)
 
-    def start(self, *args, env=None, binary=BINARY, explicit=True):
-        command = [binary, "tui"]
+    def start(self, *args, env=None, binary=BINARY, explicit=True, direct=False):
+        command = [binary] + ([] if direct else ["tui"])
         if explicit:
             command += ["--profile", str(self.profile)]
         terminal = Terminal(command + list(args), env or self.env)
@@ -446,6 +447,110 @@ class TUI(unittest.TestCase):
         t.ready("Choose a browser")
         self.assert_reaped(child)
         self.assert_hidden(t)
+        t.send(b"q")
+        t.finish(0)
+
+    def direct_entry_flow(self, binary):
+        self.install_discovery()
+        t = self.start(binary=str(binary), explicit=False, direct=True)
+        t.ready("Choose a browser")
+        self.assertEqual(self.backend_pids(t), [], "Direct entry started premature discovery")
+        t.send(b"l")
+        t.ready("Profiles / managed instances")
+        t.expect(lambda s: "Synthetic PTY" in s, "direct-entry backend profile discovery")
+        t.send(b"l")
+        self.tabs(t)
+        t.send(b"l")
+        self.actions(t)
+        t.send(b"jl")
+        t.ready("Result [REDACTED]")
+        t.expect(lambda s: '"sessions"' in s, "direct-entry backend extraction JSON")
+        self.assert_hidden(t)
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, "TEST-SESSION-ONLY")
+        t.send(b"q")
+        t.finish(0)
+
+    def test_direct_seshui_alias_menu_extraction_and_completion(self):
+        # Preserve argv[0]: resolving this symlink would silently test seshpeek.
+        alias = Path(BINARY).parent / "seshui"
+        self.assertTrue(alias.exists(), "The build did not create the seshui entrypoint")
+        result = subprocess.run([str(alias), "__complete", "--pro"], env=self.env,
+                                capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("--profile", result.stdout.splitlines())
+        self.assertNotIn("--json", result.stdout.splitlines())
+        self.assertFalse(b"\x1b" in result.stdout.encode() + result.stderr.encode())
+        self.direct_entry_flow(alias)
+
+    def test_private_elf_named_seshui_does_not_recurse_into_tui(self):
+        executable = self.root / "seshui"
+        shutil.copy2(BINARY, executable)
+        # The backend must override argv[0] even when the actual ELF is named
+        # seshui, not merely when that name is an alias to another executable.
+        self.direct_entry_flow(executable)
+
+    def test_redact_option_locks_value_reveal(self):
+        t = self.start("--redact")
+        self.tabs(t)
+        for key in (b"s", b"c"):
+            t.send(key)
+            t.ready("Result [REDACTED]")
+            t.expect(lambda s: ('"sessions"' if key == b"s" else '"cookies"') in s,
+                     "locked-redaction extraction JSON")
+            self.assert_hidden(t)
+            t.send(b"v")
+            t.ready("Value reveal is disabled by --redact.")
+            self.assertIn("Result [REDACTED]", t.screen)
+            self.assert_hidden(t)
+            self.back_to_tabs(t)
+        t.send(b"q")
+        t.finish(0)
+
+    def test_long_cookie_value_horizontal_scroll_and_reset(self):
+        beginning = "LONG-SYNTHETIC-START-"
+        tail = "SYNTHETIC-END-MARKER"
+        with sqlite3.connect(self.profile / "cookies.sqlite") as db:
+            db.execute("UPDATE moz_cookies SET value=? WHERE name='sessionid'",
+                       (beginning + "x" * 400 + tail,))
+        t = self.start()
+        self.tabs(t)
+        t.raw.clear()
+        t.resize(100, 80)
+        self.tabs(t)
+        t.send(b"c")
+        t.ready("Result [REDACTED]")
+        self.assertFalse(beginning.encode() in t.raw, "Long cookie leaked before reveal")
+        self.assertFalse(tail.encode() in t.raw, "Long cookie tail leaked before reveal")
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, beginning)
+        self.assertFalse(tail in t.screen, "Long cookie tail was not initially clipped")
+        for _ in range(12):
+            t.send(b"]" * 5)
+            t.ready("Result [VALUES VISIBLE]")
+            if tail in t.screen:
+                break
+        else:
+            self.fail("Horizontal scrolling did not expose the synthetic cookie tail")
+        t.send(b"[" * 80)
+        t.ready("Result [VALUES VISIBLE]")
+        t.expect(lambda s: beginning in s and tail not in s
+                 and "Candidates only; extraction is not authentication." in s,
+                 "left scrolling restores the value beginning")
+        t.send(b"]" * 40)
+        t.expect(lambda s: "Result [VALUES VISIBLE]" in s and beginning not in s
+                 and tail in s and "Candidates only; extraction is not authentication." in s,
+                 "right scrolling hides the value beginning")
+        t.send(b"0")
+        t.expect(lambda s: beginning in s and tail not in s
+                 and "Candidates only; extraction is not authentication." in s,
+                 "zero resets horizontal scrolling")
+        t.send(b"h")
+        self.actions(t)
+        self.assertFalse(beginning.encode() in t.raw, "Back retained a revealed long value")
+        self.assertFalse(tail.encode() in t.raw, "Back retained a revealed long value tail")
         t.send(b"q")
         t.finish(0)
 
