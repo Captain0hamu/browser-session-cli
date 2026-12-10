@@ -7,12 +7,38 @@ if [ "${1:-}" = --inside ]; then
     mkdir -p /work/tmp /work/home
     export TMPDIR=/work/tmp HOME=/work/home
     cd /work/source
+    # Validate the tools actually selected by PATH, not merely installed packages.
+    # In particular BusyBox grep lacks the byte offsets used by PATH marker edits.
+    for tool in grep stat dd readlink find sed cmp; do
+        location=$(command -v "$tool") || {
+            echo "Synthetic gate requires GNU $tool on PATH" >&2
+            exit 1
+        }
+        version=$("$tool" --version 2>&1) || {
+            echo "Synthetic gate requires GNU $tool: $location rejects --version" >&2
+            exit 1
+        }
+        case "$version" in
+            *GNU*) ;;
+            *) echo "Synthetic gate requires GNU $tool; PATH selects $location" >&2; exit 1 ;;
+        esac
+        printf '%s=%s\n%s\n' "$tool" "$location" "$version" >> /logs/gnu-tools.txt
+    done
+    # Exercise the exact grep options needed by the installer using only synthetic text.
+    printf 'before\nsynthetic-marker\nafter\n' > /work/grep-probe.txt
+    [ "$(LC_ALL=C grep -a -F -x -b -- synthetic-marker /work/grep-probe.txt)" = '7:synthetic-marker' ] || {
+        echo 'GNU grep byte-offset probe failed' >&2
+        exit 1
+    }
     {
         cat /etc/os-release
         uname -sm
         cc --version
         cmake --version
         python3 --version
+        command -v grep
+        grep --version
+        flock --version
         pkg-config --modversion sqlite3 liblz4 jansson libcurl openssl gio-2.0
     } > /logs/versions.txt 2>&1
     (ldd --version || :) > /logs/libc.txt 2>&1
