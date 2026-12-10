@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Synthetic installer lifecycle tests. Never install into the real user's prefix."""
+"""Synthetic installer lifecycle tests, simulating the supported release host.
+
+The fixtures are shell scripts, not x86_64 product binaries. Private uname models
+Linux x86_64 on every test runner; unsupported-target tests override that model.
+No result here establishes actual native artifact support on the runner's CPU.
+"""
 import hashlib
 import json
 import os
@@ -26,6 +31,9 @@ class InstallerTests(unittest.TestCase):
         self.assets.mkdir()
         self.tools = self.base / 'tools'
         self.tools.mkdir()
+        uname = self.tools / 'uname'
+        uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo x86_64;; -r) echo 6.18.60;; *) exit 2;; esac\n')
+        uname.chmod(0o700)
         self.env = dict(os.environ, HOME=str(self.base), SHELL='', XDG_CONFIG_HOME=str(self.base / '.config'),
                         PATH=str(self.tools) + os.pathsep + os.environ['PATH'])
         self.env.pop('ZDOTDIR', None)
@@ -282,7 +290,7 @@ shutil.copyfile(pathlib.Path(os.environ['ASSETS']) / name, args[args.index('--ou
     def restricted_tools(self, omitted=()):
         for command in ('uname', 'id', 'stat', 'dirname', 'mkdir', 'rmdir', 'mktemp', 'mv', 'cp', 'chmod', 'ln', 'readlink', 'rm', 'cmp', 'cat', 'flock', 'grep', 'dd', 'sha256sum', 'shasum'):
             location = shutil.which(command)
-            if location and command not in omitted:
+            if location and command not in omitted and not (self.tools / command).exists():
                 (self.tools / command).symlink_to(location)
         self.env['PATH'] = str(self.tools)
 
@@ -640,6 +648,11 @@ sys.exit(result.returncode)
 
     def test_empty_uninstall_reservation_is_preserved_without_blocking(self):
         self.run_install()
+        reservation = self.prefix / 'share/.seshpeek-retired.ABCDEFGH'
+        reservation.mkdir(mode=0o700)
+        self.run_install('--uninstall')
+        self.assertEqual(list(reservation.iterdir()), [])
+        self.run_install()
 
     def path_state(self, backend):
         return self.prefix / ('share/.seshpeek-path-' + backend)
@@ -786,6 +799,8 @@ sys.exit(result.returncode)
         self.run_install(ok=False)
         rc.chmod(0o400)
         self.run_install(ok=False)
+        rc.chmod(0o2640)
+        self.assertIn('Special-mode shell startup file', self.run_install(ok=False).stderr)
         self.assertFalse(self.prefix.exists())
         self.assertEqual(foreign.read_text(), '# do not overwrite\n')
         # Home Manager's symlinked rc is intentionally a manual/print case.
@@ -882,11 +897,115 @@ sys.exit(result.returncode)
         self.prefix = second_prefix
         self.assertTrue((self.path_state('bash') / 'SNIPPET').exists())
         self.run_install('--uninstall')
-        reservation = self.prefix / 'share/.seshpeek-retired.ABCDEFGH'
-        reservation.mkdir(mode=0o700)
-        self.run_install('--uninstall')
-        self.assertEqual(list(reservation.iterdir()), [])
+
+    def test_attribute_copy_truncation_cannot_destroy_reconstructed_rc_data(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        profile = self.base / '.bash_login'
+        originals = {rc: b'export USER_SETTING=1', profile: b'# selected login profile\n'}
+        for path, content in originals.items():
+            path.write_bytes(content)
+        real_cp = shutil.which('cp')
+        log = self.base / 'attribute-copy.jsonl'
+        wrapper = self.tools / 'cp'
+        wrapper.write_text(f'#!{sys.executable}\nREAL={real_cp!r}\nLOG={str(log)!r}\n' + '''import json, pathlib, subprocess, sys
+args = sys.argv[1:]
+if '--attributes-only' in args:
+    target = pathlib.Path(args[-1])
+    with open(LOG, 'a') as out: out.write(json.dumps({'before_size': target.stat().st_size}) + '\\n')
+    target.write_bytes(b'')
+sys.exit(subprocess.run([REAL] + args).returncode)
+''')
+        wrapper.chmod(0o700)
         self.run_install()
+        for path, content in originals.items():
+            self.assertTrue(path.read_bytes().startswith(content))
+        self.run_install('--uninstall')
+        for path, content in originals.items():
+            self.assertEqual(path.read_bytes(), content)
+        observations = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(observations), 4)
+        self.assertTrue(all(event['before_size'] == 0 for event in observations))
+
+    def test_empty_suffix_dd_append_never_truncates_user_prefix(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        profile = self.base / '.bash_login'
+        originals = {rc: b'export USER_SETTING=1', profile: b'# selected login profile\n'}
+        for path, content in originals.items():
+            path.write_bytes(content)
+        real_dd = shutil.which('dd')
+        log = self.base / 'eof-appends.jsonl'
+        wrapper = self.tools / 'dd'
+        wrapper.write_text(f'#!{sys.executable}\nREAL={real_dd!r}\nLOG={str(log)!r}\n' + '''import json, os, pathlib, stat, subprocess, sys
+args = sys.argv[1:]
+options = dict(arg.split('=', 1) for arg in args if '=' in arg)
+source = pathlib.Path(options['if'])
+if ('skip_bytes' in options.get('iflag', '') and 'count' not in options
+        and int(options.get('skip', '0')) >= source.stat().st_size
+        and stat.S_ISREG(os.fstat(1).st_mode)):
+    notrunc = 'notrunc' in options.get('conv', '').split(',')
+    with open(LOG, 'a') as out: out.write(json.dumps({'notrunc': notrunc}) + '\\n')
+    # Deterministically model the uutils dd 0.10.0 EOF/O_APPEND truncation.
+    if not notrunc: os.ftruncate(1, 0)
+sys.exit(subprocess.run([REAL] + args).returncode)
+''')
+        wrapper.chmod(0o700)
+        self.run_install()
+        self.run_install('--uninstall')
+        for path, content in originals.items():
+            self.assertEqual(path.read_bytes(), content)
+        observations = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(observations), 2)
+        self.assertTrue(all(event['notrunc'] for event in observations))
+
+    def test_reconstructed_rc_content_is_verified_before_atomic_publish(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        original = b'# preserve original startup file\n'
+        rc.write_bytes(original)
+        self.run_install()
+        before_uninstall = rc.read_bytes()
+        real_dd = shutil.which('dd')
+        wrapper = self.tools / 'dd'
+        wrapper.write_text(f'#!{sys.executable}\nREAL={real_dd!r}\n' + '''import os, stat, subprocess, sys
+args = sys.argv[1:]
+result = subprocess.run([REAL] + args)
+if stat.S_ISREG(os.fstat(1).st_mode): os.write(1, b'injected corrupted copy')
+sys.exit(result.returncode)
+''')
+        wrapper.chmod(0o700)
+        result = self.run_install('--uninstall')
+        self.assertIn('failed size/hash verification', result.stderr)
+        self.assertEqual(rc.read_bytes(), before_uninstall)
+        wrapper.unlink()
+        self.run_install('--uninstall')
+        self.assertEqual(rc.read_bytes(), original)
+
+    def test_grep_capability_is_checked_before_any_install_mutation(self):
+        self.env['SHELL'] = '/bin/bash'
+        rc = self.base / '.bashrc'
+        original = b'# must remain untouched\n'
+        rc.write_bytes(original)
+        real_grep = shutil.which('grep')
+        wrapper = self.tools / 'grep'
+        wrapper.write_text(f'#!{sys.executable}\nREAL={real_grep!r}\n' + '''import subprocess, sys
+args = sys.argv[1:]
+if '-b' in args:
+    print('test grep: unrecognized option -b', file=sys.stderr)
+    sys.exit(2)
+sys.exit(subprocess.run([REAL] + args).returncode)
+''')
+        wrapper.chmod(0o700)
+        result = self.run_install(ok=False)
+        self.assertIn('Missing required grep byte-offset capability', result.stderr)
+        self.assertFalse(self.prefix.exists())
+        self.assertFalse((self.base / '.profile').exists())
+        self.assertEqual(rc.read_bytes(), original)
+
+    def test_private_uname_fixture_simulates_only_the_supported_release_host(self):
+        for flag, expected in (('-s', 'Linux'), ('-m', 'x86_64'), ('-r', '6.18.60')):
+            self.assertEqual(subprocess.check_output(['uname', flag], env=self.env, text=True).strip(), expected)
 
 
 if __name__ == '__main__':

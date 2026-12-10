@@ -55,6 +55,8 @@ target=$(uname -s)-$(uname -m)
 for cmd in uname id stat dirname mkdir rmdir mktemp mv cp chmod ln readlink rm cmp cat flock grep dd; do
     command -v "$cmd" >/dev/null 2>&1 || die "Missing dependency: $cmd"
 done
+grep_probe=$(printf 'seshpeek-probe\n' | LC_ALL=C grep -a -F -x -b -- seshpeek-probe) || die 'Missing required grep byte-offset capability (-a -F -x -b); install GNU grep before retrying'
+[ "$grep_probe" = '0:seshpeek-probe' ] || die 'Unsupported grep byte-offset output; install GNU grep before retrying'
 if command -v sha256sum >/dev/null 2>&1; then hash_tool=sha256sum
 elif command -v shasum >/dev/null 2>&1; then hash_tool=shasum
 else die 'Missing dependency: sha256sum or shasum'; fi
@@ -504,6 +506,11 @@ text_digest() {
     else result=$(printf '%s\n' "$1" | shasum -a 256) || return 1; fi
     printf '%s\n' "${result%% *}"
 }
+stdin_digest() {
+    if [ "$hash_tool" = sha256sum ]; then result=$(sha256sum) || return 1
+    else result=$(shasum -a 256) || return 1; fi
+    printf '%s\n' "${result%% *}"
+}
 path_setup() {
     p_backend=$1
     case $prefix in *:*) die 'A PATH directory cannot contain a colon; use --path none';; esac
@@ -564,6 +571,7 @@ safe_rc() {
         p_permissions=$(stat -c %a "$1")
         [ "$((0$p_permissions & 0022))" = 0 ] || die 'Writable untrusted shell startup file; use --path print'
         [ "$((0$p_permissions & 0200))" != 0 ] || die 'Read-only shell startup file; use --path print or --path none'
+        [ "$((0$p_permissions & 07000))" = 0 ] || die 'Special-mode shell startup file; use --path print or --path none'
         [ "$(stat -c %s "$1")" -le 1048576 ] || die 'Shell startup file exceeds the 1 MiB safety limit'
     fi
 }
@@ -638,25 +646,43 @@ path_write_rc() {
     mkdir -p "$(dirname "$p_target")"
     safe_path "$(dirname "$p_target")"
     path_tmp=$(mktemp "$(dirname "$p_target")/.$NAME-path.XXXXXXXX")
+    if [ -e "$p_target" ]; then
+        # Copy attributes before reconstructing data. Do not depend on a cp
+        # implementation leaving existing destination bytes untouched.
+        cp --attributes-only --preserve=mode,ownership,xattr -- "$p_target" "$path_tmp" || return 1
+        p_original_size=$(stat -c %s "$p_target") || return 1
+    else chmod 600 "$path_tmp" || return 1; p_original_size=0; fi
+    p_length=$(stat -c %s "$p_state/BLOCK") || return 1
     if [ "$p_action" = append ]; then
-        if [ -e "$p_target" ]; then cat "$p_target" > "$path_tmp" || return 1; fi
+        if [ -e "$p_target" ]; then cat "$p_target" > "$path_tmp" || return 1
+        else : > "$path_tmp"; fi
         cat "$p_state/BLOCK" >> "$path_tmp" || return 1
+        p_expected_size=$((p_original_size + p_length))
+        p_content_hash=$({ if [ -e "$p_target" ]; then cat "$p_target" || exit 1; fi; cat "$p_state/BLOCK"; } | stdin_digest) || return 1
     else
-        p_length=$(stat -c %s "$p_state/BLOCK")
-        dd if="$p_target" bs=65536 count="$p_position" iflag=count_bytes status=none > "$path_tmp" || return 1
+        dd if="$p_target" bs=65536 count="$p_position" iflag=count_bytes conv=notrunc status=none > "$path_tmp" || return 1
+        p_separator=no
         # If a user appended content after our block, do not merge that content
         # into an originally unterminated preceding line when removing the block.
-        if [ "$p_position" -gt 0 ] && [ "$(stat -c %s "$p_target")" -gt "$((p_position + p_length))" ]; then
+        if [ "$p_position" -gt 0 ] && [ "$p_original_size" -gt "$((p_position + p_length))" ]; then
             p_lastbyte=$(dd if="$p_target" bs=65536 skip="$((p_position - 1))" count=1 iflag=skip_bytes,count_bytes status=none || exit 1; printf .) || return 1
-            if [ "$p_lastbyte" != "$(printf '\n.')" ]; then printf '\n' >> "$path_tmp"; fi
+            if [ "$p_lastbyte" != "$(printf '\n.')" ]; then p_separator=yes; printf '\n' >> "$path_tmp" || return 1; fi
         fi
-        dd if="$p_target" bs=65536 skip="$((p_position + p_length))" iflag=skip_bytes status=none >> "$path_tmp" || return 1
+        # uutils dd can truncate a redirected O_APPEND descriptor positioned at
+        # zero when the suffix is empty. Explicit notrunc is required even when
+        # no of= argument is present; do not rely on GNU dd's implicit behavior.
+        dd if="$p_target" bs=65536 skip="$((p_position + p_length))" iflag=skip_bytes conv=notrunc status=none >> "$path_tmp" || return 1
+        p_expected_size=$((p_original_size - p_length))
+        if [ "$p_separator" = yes ]; then p_expected_size=$((p_expected_size + 1)); fi
+        p_content_hash=$({
+            dd if="$p_target" bs=65536 count="$p_position" iflag=count_bytes conv=notrunc status=none || exit 1
+            if [ "$p_separator" = yes ]; then printf '\n' || exit 1; fi
+            dd if="$p_target" bs=65536 skip="$((p_position + p_length))" iflag=skip_bytes conv=notrunc status=none
+        } | stdin_digest) || return 1
     fi
-    if [ -e "$p_target" ]; then
-        # GNU cp's mode preservation includes ACLs; retain owner/group and
-        # extended attributes too, or fail before replacing the user's file.
-        cp --attributes-only --preserve=mode,ownership,xattr -- "$p_target" "$path_tmp" || return 1
-    else chmod 600 "$path_tmp" || return 1; fi
+    p_actual_size=$(stat -c %s "$path_tmp") || return 1
+    p_actual_hash=$(digest "$path_tmp") || return 1
+    [ "$p_actual_size:$p_actual_hash" = "$p_expected_size:$p_content_hash" ] || die 'Reconstructed shell startup content failed size/hash verification; original preserved'
     # Optimistic content/inode/mode check, under the prefix installer lock. No
     # privilege boundary against a malicious same-UID editor racing rename.
     [ "$(rc_signature "$p_target")" = "$p_expected" ] || die 'Shell startup file changed during installation; refusing overwrite'
