@@ -60,7 +60,7 @@ class OfflineTests(unittest.TestCase):
                         "-Wall", "-Wextra", "-Wpedantic", "-Wconversion", *extra,
                         "-I" + str(ROOT / "include"), str(source),
                         str(ROOT / "src/offline.c"), str(ROOT / "src/util.c"),
-                        str(ROOT / "src/platform_posix.c"),
+                        str(ROOT / "src/platform_posix.c"), str(ROOT / "src/platform_linux.c"),
                         "-o", str(cls.driver), *flags], check=True)
         libdir = subprocess.check_output(
             ["pkg-config", "--variable=libdir", "liblz4"], text=True).strip()
