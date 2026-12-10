@@ -134,28 +134,21 @@ class Terminal:
         self.split_trace = {"writes_ms": [], "pending_bytes": [], "waits_ms": [],
                             "interval_ms": interval * 1000}
         started = time.monotonic()
-        written_at = []
 
         def write(fragment):
             os.write(self.master, fragment)
-            written_at.append(time.monotonic())
-            self.split_trace["writes_ms"].append(round((written_at[-1] - started) * 1000, 3))
+            self.split_trace["writes_ms"].append(round((time.monotonic() - started) * 1000, 3))
             pending = fcntl.ioctl(self.slave, termios.FIONREAD, struct.pack("i", 0))
             self.split_trace["pending_bytes"].append(struct.unpack("i", pending)[0])
 
         write(b"\x1b")
         for fragment in (prefix, final):
-            # Do not pace input with PTY select: Darwin can oversleep its timeout.
-            # Sleep can also overshoot, so verify actual, unrounded write gaps.
-            deadline = written_at[-1] + interval
+            # Short split input checks controller integration, not wall-clock
+            # deadline accuracy (covered deterministically by test_tui_input.c).
+            deadline = time.monotonic() + interval
             while (remaining := deadline - time.monotonic()) > 0:
                 time.sleep(remaining)
             write(fragment)
-        gaps = [after - before for before, after in zip(written_at, written_at[1:])]
-        if any(gap >= 0.15 for gap in gaps):
-            raise AssertionError("Split-arrow harness timing exceeded the 150 ms input deadline: "
-                                 + json.dumps({"writes_ms": self.split_trace["writes_ms"],
-                                               "gaps_ms": [gap * 1000 for gap in gaps]}))
         # Drain only after all fragments are sent, without a blocking wait that
         # could perturb the next write. expect() handles any later redraws.
         self.read(0)
@@ -335,20 +328,24 @@ class TUI(unittest.TestCase):
         t.send(b"q")
         t.finish(0)
 
-    def test_split_arrows_use_inter_byte_not_whole_sequence_deadline(self):
+    def test_split_ss3_arrows_and_page_navigation_controller(self):
         t = self.start(explicit=False)
         t.ready("Choose a browser")
-        # Each gap is below 150 ms, but the complete sequence takes over 150 ms.
-        # Cover both CSI and application-cursor (SS3) arrow sequences.
-        for prefix in (b"[", b"O"):
-            t.split_arrow(b"B", interval=0.1, prefix=prefix)
-            t.expect(lambda s: re.search(r"> [^\r\n]*Google Chrome", s),
-                     "delayed split Down arrow")
-            print("Delayed split Down timing/state: " + t.split_diagnostic(), flush=True)
-            t.split_arrow(b"A", interval=0.1, prefix=prefix)
-            t.expect(lambda s: re.search(r"> [^\r\n]*Firefox", s),
-                     "delayed split Up arrow")
-            print("Delayed split Up timing/state: " + t.split_diagnostic(), flush=True)
+        # The former 100+100 ms timing regression now lives in test_tui_input.c
+        # with explicit times. Keep real PTY/controller integration here.
+        t.split_arrow(b"B", prefix=b"O")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Google Chrome", s), "split SS3 Down arrow")
+        t.split_arrow(b"A", prefix=b"O")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Firefox", s), "split SS3 Up arrow")
+        t.send(b"\x1b[6~")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Google Chrome", s), "Page Down controller")
+        t.send(b"\x1b[5~")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Firefox", s), "Page Up controller")
+        t.send(b"?")
+        t.ready("Help / key bindings")
+        t.send(b"\x1b[6~?")
+        t.ready("Choose a browser")
+        t.expect(lambda s: re.search(r"> [^\r\n]*Firefox", s), "help blocks page navigation")
         t.send(b"q")
         t.finish(0)
 

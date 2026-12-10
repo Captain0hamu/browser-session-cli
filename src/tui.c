@@ -1,5 +1,6 @@
 #include "bsess_platform.h"
 #include "bsess_tui.h"
+#include "bsess_tui_input.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -45,8 +46,8 @@ typedef struct {
     tui_job job;
     request last_result;
     char status[512];
-    int quit_code, escape;
-    double escape_until;
+    int quit_code;
+    bs_tui_input input;
     bool quit, dirty;
 } tui_state;
 
@@ -699,38 +700,13 @@ static void key(tui_state *state, unsigned char value)
     state->dirty = true;
 }
 
-static void input_byte(tui_state *state, unsigned char value)
+static void input_event(tui_state *state, bs_tui_input_event event)
 {
-    if (state->escape) {
-        if (state->escape == 1 && (value == '[' || value == 'O')) {
-            state->escape = 2;
-            state->escape_until = bs_now() + 0.15;
-            return;
-        }
-        if (state->escape == 2 && (value == '5' || value == '6')) {
-            state->escape = value == '5' ? 3 : 4;
-            state->escape_until = bs_now() + 0.15;
-            return;
-        }
-        if ((state->escape == 3 || state->escape == 4) && value == '~') {
-            if (!state->view.busy && !state->view.help)
-                navigate(state, state->escape == 3 ? -1 : 1, true);
-            state->escape = 0;
-            return;
-        }
-        if (state->escape == 2 && value >= 'A' && value <= 'D') {
-            static const unsigned char keys[] = {'k', 'j', 'l', 'h'};
-            state->escape = 0;
-            key(state, keys[value - 'A']);
-            return;
-        }
-        state->escape = 0;
-    }
-    if (value == 27) {
-        state->escape = 1;
-        state->escape_until = bs_now() + 0.15;
-    } else
-        key(state, value);
+    if (event.kind == BS_TUI_INPUT_KEY)
+        key(state, event.key);
+    else if ((event.kind == BS_TUI_INPUT_PAGE_UP || event.kind == BS_TUI_INPUT_PAGE_DOWN) &&
+             !state->view.busy && !state->view.help)
+        navigate(state, event.kind == BS_TUI_INPUT_PAGE_UP ? -1 : 1, true);
 }
 
 static void draw(tui_state *state)
@@ -890,7 +866,7 @@ int bs_tui_run(const bs_options *options, bs_error *error)
                                        {notification[0], POLLIN, 0},
                                        {state.job.output, POLLIN, 0},
                                        {state.job.diagnostic, POLLIN, 0}};
-        int ready = poll(descriptors, 4, state.view.busy || state.escape ? 50 : -1);
+        int ready = poll(descriptors, 4, state.view.busy || state.input.escape ? 50 : -1);
         if (ready < 0) {
             if (errno == EINTR)
                 continue;
@@ -912,14 +888,11 @@ int bs_tui_run(const bs_options *options, bs_error *error)
                 break;
             }
             for (ssize_t i = 0; i < count && !state.quit; ++i)
-                input_byte(&state, bytes[i]);
+                input_event(&state, bs_tui_input_byte(&state.input, bytes[i], bs_now()));
         }
         /* Consume queued fragments before expiring Escape, including after a
          * scheduler delay. The deadline measures silence between fragments. */
-        if (state.escape && bs_now() >= state.escape_until) {
-            state.escape = 0;
-            key(&state, 27);
-        }
+        input_event(&state, bs_tui_input_expire(&state.input, bs_now()));
     }
     /* Restore the user's terminal before bounded backend cancellation. */
     if (state.view.color)
