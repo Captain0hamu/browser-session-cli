@@ -1,0 +1,57 @@
+name: experimental-darwin-firefox-offline
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firefox-offline:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Current standard labels: docs.github.com/en/actions/reference/runners/github-hosted-runners
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Record native OS, CPU, compiler and SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -a
+          test "$(uname -m)" = '${{ matrix.arch }}'
+          clang --version
+          xcrun --show-sdk-version
+          xcrun --show-sdk-path
+      - name: Install offline dependencies (no GIO or keyring adapter)
+        run: brew install cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
+      - name: Build experimental native adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig"
+          pkg-config --modversion sqlite3 liblz4 jansson libcurl openssl
+          cmake -S . -B build-darwin -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DBSESS_EXPERIMENTAL_DARWIN=ON
+          cmake --build build-darwin
+          file build-darwin/seshpeek
+      - name: Run configured offline and unavailable-capability gates
+        run: ctest --test-dir build-darwin --output-on-failure --no-tests=error
+      - name: Preserve native test evidence (not release artifacts)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: experimental-darwin-${{ matrix.arch }}-test-log
+          path: build-darwin/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore

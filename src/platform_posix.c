@@ -34,7 +34,12 @@ int bs_runtime_open(bool create, char **path, bs_error *e)
     if (!xdg) {
         base = getenv("TMPDIR");
         if (!base || !*base)
+#ifdef __APPLE__
+            /* /tmp is a symlink on Darwin; retain final-symlink refusal. */
+            base = "/private/tmp";
+#else
             base = "/tmp";
+#endif
     }
     if (*base != '/') {
         bs_fail(e, BS_PERMISSION, "%s must be an absolute directory", label);

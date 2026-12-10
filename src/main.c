@@ -523,6 +523,16 @@ int main(int argc, char **argv)
             goto error;
         goto done;
     }
+#ifdef __APPLE__
+    /* Reject unavailable capabilities before profile, manifest, or runtime IO. */
+    if (!strcmp(cmd, "browser") || o.instance || !strcmp(o.backend, "live") ||
+        (o.browser && !strcmp(o.browser, "chrome"))) {
+        bs_fail(&e, BS_UNSUPPORTED,
+                "Managed live and Chrome key storage are not implemented on experimental Darwin; "
+                "use Firefox offline");
+        goto error;
+    }
+#endif
     if (!strcmp(cmd, "browser")) {
         if (pos >= argc) {
             bs_fail(&e, BS_USAGE, "browser requires launch or stop");
