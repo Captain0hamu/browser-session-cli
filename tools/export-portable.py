@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tarfile
 import zipfile
+from materials_context import RECIPE, tree_hash, validate_provenance
 
 
 def run(*args):
@@ -149,6 +150,19 @@ def main():
     closure = closure_data.get('derivations', closure_data)
     app = derivation(application_drv)
     application_source = Path(attrs(app)['src'])
+    verification_source = Path(attrs(app).get('verificationSource', ''))
+    if not str(verification_source).startswith('/nix/store/'):
+        raise RuntimeError('Portable derivation must record verificationSource as an explicit store input')
+    ensure(application_source)
+    ensure(verification_source)
+    for filename in ('export-portable.py', 'materials_context.py'):
+        if (Path(__file__).resolve().parent / filename).read_bytes() != (verification_source / 'tools' / filename).read_bytes():
+            raise RuntimeError('Exporter must match the actual verificationSource snapshot: ' + filename)
+    capture = json.loads((relink / 'capture-tool.json').read_text())
+    capture_path = verification_source / 'cmake/capture_link.py'
+    if (capture.get('path') != str(capture_path)
+            or capture.get('sha256') != hashlib.sha256(capture_path.read_bytes()).hexdigest()):
+        raise RuntimeError('Capture tool does not match the recorded verificationSource')
     linker_package = args.linker
     if linker_package is None:
         linker_package = Path(run('nix', 'build', f'path:{application_source}#portable-linker^out',
@@ -212,6 +226,10 @@ def main():
             if not name.startswith('/nix/store/'):
                 continue
             root = store_root(name)
+            if root in (application_source, verification_source):
+                if not Path(name).is_file():
+                    raise RuntimeError(f'Missing recorded source/header input: {name}')
+                continue
             if str(root) not in by_output:
                 raise RuntimeError(f'No derivation for included header {name}')
             drv_path, _ = by_output[str(root)]
@@ -254,7 +272,17 @@ def main():
 
     source = application_source
     copy(source, output / 'source/application')
-    copy(Path(__file__).resolve().parent.parent / 'cmake/verify_relink.sh', output / 'verify-relink.sh')
+    copy(verification_source, output / 'source/verification')
+    copy(verification_source / 'cmake/verify_relink.sh', output / 'verify-relink.sh')
+    provenance = {'protocol': 1, 'layout': 'split-source'}
+    for name, snapshot in [('application', application_source), ('verification', verification_source)]:
+        revision = attrs(app).get(name + 'Revision', '')
+        if not re.fullmatch(r'[0-9a-f]{40}', revision):
+            raise RuntimeError(f'Derivation must record exact {name}Revision')
+        provenance[name] = {'store_path': str(snapshot), 'revision': revision,
+                            'tree_sha256': tree_hash(output / 'source' / name)}
+    write_json(output / 'build/provenance.json', provenance)
+    (output / 'build/rebuild.sh').write_text(RECIPE)
     if not (output / 'source/application/LICENSE').is_file():
         raise RuntimeError('Application source must contain the approved LICENSE; rebuild first')
     copy(source / 'LICENSE', output / 'LICENSE')
@@ -263,7 +291,9 @@ def main():
         f'(builtins.getFlake "path:{source}").inputs.nixpkgs.outPath'))
     deterministic_tar(nixpkgs, output / 'source/nixpkgs.tar.gz')
     write_json(output / 'build/application-derivation.json', app)
-    copy(Path(__file__).resolve(), output / 'build/export-portable.py')
+    copy(verification_source / 'tools/export-portable.py', output / 'build/export-portable.py')
+    copy(verification_source / 'tools/materials_context.py', output / 'build/materials_context.py')
+    validate_provenance(output)
     inventory = []
     copied = set()
     for drv_path, linked in sorted(components.items()):
@@ -335,7 +365,8 @@ def main():
         'has its public-domain dedication in LICENSE.md and source headers in the supplied source.\n'
         'build/ contains exact Nix derivations (flags, patch/configure hooks and inputs).\n'
         'source/nixpkgs.tar.gz contains the pinned recipes; source/application/ has flake.lock.\n'
-        'For the pinned build: cd source/application; nix build path:.#portable (requires Nix).\n'
+        'For the pinned two-root build: sh build/rebuild.sh (requires Nix).\n'
+        'build/provenance.json records both actual derivation source inputs and their tree hashes.\n'
         'The exported application tree is already Git-visible staging output; no Git repository is needed.\n'
         'For relinking: sh relink/relink.sh (uses the shipped static GNU ld, no Nix/compiler required).\n'
         f'For synthetic verification: sh verify-relink.sh {executable} (Python3, cc, ar, nm, objcopy required).\n'

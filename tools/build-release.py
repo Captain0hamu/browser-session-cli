@@ -12,10 +12,14 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from project_context import source_root
+from materials_context import validate_provenance
 
 
 def digest(path):
@@ -51,8 +55,8 @@ def config(path):
     return value
 
 
-def installer(value):
-    text = (ROOT / 'install.sh.in').read_text()
+def installer(value, template):
+    text = template.read_text()
     text = text.replace('@TUI@', value.get('tui_name', ''))
     for token, key in [('NAME', 'name'), ('LEGACY', 'legacy_name'),
                        ('VERSION', 'version'), ('REPOSITORY', 'repository')]:
@@ -70,7 +74,7 @@ def relative_path(name):
     return path
 
 
-def validate_materials(materials, binary, value):
+def validate_materials(materials, binary, value, source, legacy=False):
     """Check the exporter's integrity map and its source/relink inventory.
 
     This is a structural gate, not a substitute for reviewing actual upstream
@@ -118,9 +122,11 @@ def validate_materials(materials, binary, value):
             raise ValueError(f'Materials checksum mismatch: {name}')
     if config(materials / 'source/application/release.json') != value:
         raise ValueError('Materials application release.json does not match current release config')
-    approved_license = (ROOT / 'LICENSE').read_bytes()
+    approved_license = (source / 'LICENSE').read_bytes()
     if any(files[name].read_bytes() != approved_license for name in ('LICENSE', 'source/application/LICENSE')):
         raise ValueError('Materials LICENSE does not match the approved root MIT LICENSE')
+    if not legacy or 'build/provenance.json' in files:
+        validate_provenance(materials)
     exported_binaries = [files[name] for name in ('bin/seshpeek', 'bin/bsess') if name in files]
     if not exported_binaries or any(digest(path) != digest(binary) for path in exported_binaries):
         raise ValueError('Release binary does not match the P3 materials binary')
@@ -209,24 +215,33 @@ def archive_materials(source, target, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, default=ROOT / 'release.json')
-    parser.add_argument('--generate', action='store_true', help='regenerate checked-in install.sh only')
-    parser.add_argument('--check', action='store_true', help='check install.sh against release.json only')
+    parser.add_argument('--source-dir', type=Path, help='application checkout (or SESHPEEK_SOURCE_DIR)')
+    parser.add_argument('--config', type=Path, help='explicit release metadata override')
+    parser.add_argument('--installer-template', type=Path, default=ROOT / 'install.sh.in')
+    parser.add_argument('--output-file', type=Path, help='generated installer artifact for --generate/--check')
+    parser.add_argument('--generate', action='store_true', help='generate an installer build artifact')
+    parser.add_argument('--check', action='store_true', help='check the explicit installer artifact')
+    parser.add_argument('--legacy-materials', action='store_true', help='explicitly accept pre-split schema-1 materials')
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--materials', type=Path, help='complete verified tools/export-portable.py output directory')
     parser.add_argument('--output', type=Path, help='new directory; existing paths are never overwritten')
     args = parser.parse_args()
     try:
-        value = config(args.config)
-        generated = installer(value)
+        source = source_root(args.source_dir, required=('LICENSE',))
+        value = config(args.config or source / 'release.json')
+        generated = installer(value, args.installer_template)
         if args.generate and args.check:
             raise ValueError('Choose --generate or --check')
-        if args.generate:
-            (ROOT / 'install.sh').write_text(generated)
-            return
-        if (ROOT / 'install.sh').read_text() != generated:
-            raise ValueError('install.sh is stale; run tools/build-release.py --generate')
-        if args.check:
+        if args.generate or args.check:
+            if not args.output_file:
+                raise ValueError('--generate/--check requires --output-file')
+            if args.output_file.resolve().is_relative_to(source):
+                raise ValueError('Installer output must be outside application source')
+            if args.generate:
+                args.output_file.parent.mkdir(parents=True, exist_ok=True)
+                args.output_file.write_text(generated)
+            elif args.output_file.read_text() != generated:
+                raise ValueError('Installer artifact is stale; regenerate it')
             return
         if not all((args.binary, args.materials, args.output)):
             raise ValueError('Packaging requires --binary, --materials and --output')
@@ -236,7 +251,7 @@ def main():
             raise ValueError('Output path already exists')
         if args.output.resolve().is_relative_to(args.materials.resolve()):
             raise ValueError('Release output must not be inside the materials directory')
-        notices = validate_materials(args.materials, args.binary, value)
+        notices = validate_materials(args.materials, args.binary, value, source, args.legacy_materials)
         # This is execution of the explicitly supplied, trusted build product,
         # not an execution boundary for untrusted binaries. No browser arguments.
         try:

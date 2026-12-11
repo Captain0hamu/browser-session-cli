@@ -6,7 +6,9 @@ umask 077
 if [ "${1:-}" = --inside ] || [ "${1:-}" = --preflight ]; then
     mkdir -p /work/tmp /work/home
     export TMPDIR=/work/tmp HOME=/work/home
-    cd /work/source
+    cd /application
+    export SESHPEEK_SOURCE_DIR=/application PYTHONPATH="/verification${PYTHONPATH:+:$PYTHONPATH}"
+    executable=$(python3 -c 'import json; print(json.load(open("/application/release.json"))["name"])')
     # Validate the tools actually selected by PATH, not merely installed packages.
     # In particular BusyBox grep lacks the byte offsets used by PATH marker edits.
     for tool in grep stat dd readlink find sed cmp ps; do
@@ -98,7 +100,7 @@ EOF
         fi
     }
     run_logged configure cmake -S . -B /work/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DBUILD_TESTING=ON -DBSESS_VERIFICATION_DIR=/verification
     run_logged build cmake --build /work/build -j "${BSESS_TEST_JOBS:-4}"
     run_logged ctest ctest --test-dir /work/build --verbose --output-on-failure
     tail -n 5 /logs/ctest.log
@@ -109,22 +111,30 @@ EOF
             command -v geckodriver
             geckodriver --version
         } > /logs/browser-versions.txt 2>&1
-        run_logged firefox python3 /work/source/tests/smoke_live.py /work/build/seshpeek --browser firefox
+        run_logged firefox python3 /verification/tests/smoke_live.py "/work/build/$executable" --browser firefox
     fi
     exit 0
 fi
 
 case "${1:-}" in
     ubuntu|fedora|alpine) distro=$1 ;;
-    *) echo "Usage: sh tools/test-distros.sh ubuntu|fedora|alpine" >&2; exit 2 ;;
+    *) echo "Usage: sh tools/test-distros.sh ubuntu|fedora|alpine [--source PATH]" >&2; exit 2 ;;
 esac
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-base=${TMPDIR:-/tmp}
+shift
+source=${SESHPEEK_SOURCE_DIR:-}
+if [ "${1:-}" = --source ] && [ "$#" = 2 ]; then source=$2; elif [ "$#" != 0 ]; then exit 2; fi
+[ -n "$source" ] || { echo 'Set SESHPEEK_SOURCE_DIR or --source PATH' >&2; exit 2; }
+source=$(CDPATH= cd -- "$source" && pwd)
+base=${TMPDIR:-/tmp/opencode}
 mkdir -p "$base"
 work=$(mktemp -d "$base/distro-$distro.XXXXXX")
-mkdir "$work/context" "$work/source" "$work/logs"
+mkdir "$work/context" "$work/logs"
+. "$repo/tools/stage-snapshots.sh"
+stage_snapshots
+cp "$work/provenance.txt" "$work/application-sha256.txt" "$work/verification-sha256.txt" "$work/logs/"
 echo "Gate logs: $work/logs"
-cp "$repo/tools/$distro.Dockerfile" "$work/context/Dockerfile"
+cp "$work/verification/tools/$distro.Dockerfile" "$work/context/Dockerfile"
 if [ "$distro" = fedora ]; then
     # Fedora has Firefox RPMs but no geckodriver RPM. These official release asset
     # API digests pin integrity, not signature/authenticity. Never emulate a CPU.
@@ -157,16 +167,12 @@ if [ "$distro" = fedora ]; then
         "$driver_actual_machine" >> "$work/logs/geckodriver-source.txt"
     chmod 755 "$work/context/geckodriver"
 fi
-# Copy only Git-visible current files, not ignored browser profiles/build products.
-git -C "$repo" ls-files -z --cached --others --exclude-standard > "$work/files.list"
-tar -C "$repo" --null -T "$work/files.list" -cf "$work/source.tar"
-tar -C "$work/source" -xf "$work/source.tar"
-(cd "$work/source" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$work/logs/source-sha256.txt"
 # Container executes as the calling user; the private enclosing directory stays 0700.
 image="seshpeek-$distro-gate:$(basename "$work")"
 docker build --build-arg "RUNNER_UID=$(id -u)" -t "$image" "$work/context" > "$work/logs/image-build.log" 2>&1
 docker image inspect "$image" > "$work/logs/image.json"
 docker run --rm --user "$(id -u):$(id -g)" \
-    --mount "type=bind,src=$work/source,dst=/work/source,readonly" \
+    --mount "type=bind,src=$work/application,dst=/application,readonly" \
+    --mount "type=bind,src=$work/verification,dst=/verification,readonly" \
     --mount "type=bind,src=$work/logs,dst=/logs" \
-    "$image" sh /work/source/tools/test-distros.sh --inside
+    "$image" sh /verification/tools/test-distros.sh --inside

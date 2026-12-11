@@ -8,6 +8,7 @@ No result here establishes actual native artifact support on the runner's CPU.
 import hashlib
 import json
 import os
+import re
 import select
 from pathlib import Path
 import shutil
@@ -38,7 +39,14 @@ class InstallerTests(unittest.TestCase):
                         PATH=str(self.tools) + os.pathsep + os.environ['PATH'])
         self.env.pop('ZDOTDIR', None)
         self.script = self.base / 'install.sh'
-        text = (ROOT / 'install.sh.in').read_text()
+        generated = os.environ.get('SESHPEEK_INSTALLER')
+        text = Path(generated).read_text() if generated else (ROOT / 'install.sh.in').read_text()
+        # Synthetic lifecycle identity is independent of the application version.
+        if generated:
+            for key, value in {'NAME': 'seshpeek', 'LEGACY': 'bsess', 'TUI': 'seshui',
+                               'DEFAULT_VERSION': '0.3.0', 'REPOSITORY': 'Captain0hamu/seshpeek'}.items():
+                text, count = re.subn(r'^' + key + r"='[^']*'$", key + "='" + value + "'", text, flags=re.M)
+                self.assertEqual(count, 1, 'Malformed generated installer field: ' + key)
         for key, value in {'NAME': 'seshpeek', 'LEGACY': 'bsess', 'TUI': 'seshui', 'VERSION': '0.3.0', 'REPOSITORY': 'Captain0hamu/seshpeek'}.items():
             text = text.replace('@' + key + '@', value)
         self.script.write_text(text)

@@ -12,10 +12,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from project_context import source_root
 
 
 def main():
@@ -23,8 +26,10 @@ def main():
     parser.add_argument("assets", type=Path)
     parser.add_argument("--upgrade-binary", required=True, type=Path)
     parser.add_argument("--upgrade-version", required=True)
+    parser.add_argument("--source-dir", type=Path)
     args = parser.parse_args()
-    config = json.loads((ROOT / "release.json").read_text())
+    application = source_root(args.source_dir)
+    config = json.loads((application / "release.json").read_text())
     name, legacy, version = config["name"], config["legacy_name"], config["version"]
     if (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.upgrade_version)
             or args.upgrade_version == version):
@@ -40,6 +45,8 @@ def main():
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("BSESS_", config["env_prefix"] + "_"))}
         env.update(HOME=str(root / "home"), XDG_RUNTIME_DIR=str(root / "runtime"),
+                   SESHPEEK_SOURCE_DIR=str(application),
+                   PYTHONPATH=str(ROOT) + (os.pathsep + os.environ['PYTHONPATH'] if os.environ.get('PYTHONPATH') else ''),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), TMPDIR=str(root / "tmp"),
                    DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "no-bus"))

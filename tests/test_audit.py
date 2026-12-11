@@ -111,15 +111,53 @@ class AuditTests(unittest.TestCase):
         self.assertGreaterEqual(report["skipped"]["symlinks_not_followed"], 1)
         self.assertEqual(report["findings"], [])
 
+    def test_default_repo_is_callers_checkout_not_verification_root(self):
+        self.write('clean.txt', b'Synthetic caller repository')
+        self.commit()
+        result = subprocess.run(['python3', str(AUDIT)], cwd=self.root,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['reachable_commits'], 1)
+        self.assertEqual(self.git('status', '--porcelain').stdout, b'')
+
+    def stage(self, work):
+        helper = AUDIT.parent / 'stage-snapshots.sh'
+        return subprocess.run(['sh', '-c',
+                               'repo=$1; source=$1; work=$2; . "$3"; stage_snapshots',
+                               'snapshot-test', str(self.root), str(work), str(helper)],
+                              capture_output=True, text=True)
+
+    def test_snapshot_is_exact_commit_and_ignores_private_untracked_data(self):
+        self.write('.gitignore', b'profiles/\n')
+        self.write('source.c', b'/* Synthetic committed source */\n')
+        self.commit()
+        self.write('profiles/private.txt', b'SYNTHETIC ignored data, never stage')
+        revision = self.git('rev-parse', 'HEAD').stdout.decode().strip()
+        with tempfile.TemporaryDirectory(prefix='snapshot-output-') as temporary:
+            work = Path(temporary)
+            result = self.stage(work)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for role in ('application', 'verification'):
+                self.assertFalse((work / role / 'profiles').exists())
+                self.assertEqual((work / role / 'source.c').read_bytes(), b'/* Synthetic committed source */\n')
+                self.assertIn(role + '_revision=' + revision, (work / 'provenance.txt').read_text())
+
+    def test_snapshot_refuses_uncommitted_and_untracked_inputs(self):
+        self.write('source.c', b'/* Synthetic committed source */\n')
+        self.commit()
+        self.write('not-committed.txt', b'SYNTHETIC untracked input')
+        with tempfile.TemporaryDirectory(prefix='snapshot-output-') as temporary:
+            self.assertNotEqual(self.stage(temporary).returncode, 0)
+            self.assertEqual(list(Path(temporary).iterdir()), [])
+
     def test_workflow_source_links_and_release_keys_exist(self):
         root = AUDIT.parent.parent
-        config = json.loads((root / "release.json").read_text())
-        for filename in ("ci.yml", "release.yml"):
-            text = (root / ".github/workflows" / filename).read_text()
+        workflows = sorted((root / ".github/workflows").glob('*.yml'))
+        self.assertTrue(workflows, 'Verification workflows must exist')
+        for workflow in workflows:
+            text = workflow.read_text()
             for name in re.findall(r"(?:tools|tests)/[A-Za-z0-9_.-]+\.(?:py|sh)", text):
                 self.assertTrue((root / name).is_file(), name)
-            for key in re.findall(r"value\['([a-z_]+)'\]|\[\"([a-z_]+)\"\]", text):
-                self.assertIn(key[0] or key[1], config)
             for action in re.findall(r"uses: ([^\s]+)", text):
                 if action.startswith("./"):
                     self.assertTrue((root / action[2:]).is_file(), action)

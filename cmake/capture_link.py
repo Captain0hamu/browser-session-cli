@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Record the real GCC driver expansion, linker trace and map (portable only)."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import shlex
@@ -9,6 +10,10 @@ import sys
 
 destination = Path(sys.argv[1])
 destination.mkdir(parents=True, exist_ok=True)
+tool = Path(__file__).resolve()
+(destination / 'capture-tool.json').write_text(json.dumps({
+    'path': str(tool), 'sha256': hashlib.sha256(tool.read_bytes()).hexdigest()
+}, indent=2) + '\n')
 command = sys.argv[2:] + ["-save-temps=obj"]
 probe = subprocess.run(command + ["-###"], text=True, capture_output=True, check=True)
 (destination / "driver-expansion.txt").write_text(probe.stderr)

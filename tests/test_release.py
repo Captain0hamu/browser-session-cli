@@ -6,12 +6,15 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+from materials_context import RECIPE, tree_hash
 
 
 class ReleaseTests(unittest.TestCase):
@@ -37,8 +40,7 @@ class ReleaseTests(unittest.TestCase):
         self.env['PATH'] = str(commands) + os.pathsep + os.environ.get('PATH', '/usr/bin:/bin')
         self.project = self.base / 'project'
         (self.project / 'tools').mkdir(parents=True)
-        for name in ('install.sh.in', 'tools/build-release.py', 'LICENSE'):
-            shutil.copyfile(ROOT / name, self.project / name)
+        (self.project / 'LICENSE').write_text('Synthetic MIT license fixture\n')
         self.config = {
             'schema_version': 1, 'name': 'seshpeek', 'legacy_name': 'bsess',
             'version': '0.3.0', 'repository': 'Captain0hamu/seshpeek',
@@ -46,7 +48,8 @@ class ReleaseTests(unittest.TestCase):
             'supported_targets': ['linux-x86_64'],
         }
         self.save_config()
-        self.tool = self.project / 'tools/build-release.py'
+        self.tool = ROOT / 'tools/build-release.py'
+        self.installer = self.base / 'install.sh'
         self.run_tool('--generate')
         self.binary = self.base / 'seshpeek'
         self.binary.write_text('#!/bin/sh\necho "seshpeek 0.3.0"\n')
@@ -55,14 +58,14 @@ class ReleaseTests(unittest.TestCase):
         self.materials.mkdir()
         files = {
             'bin/seshpeek': self.binary.read_text(),
-            'LICENSE': (ROOT / 'LICENSE').read_text(),
+            'LICENSE': (self.project / 'LICENSE').read_text(),
             'README.txt': 'Synthetic support materials\n',
             'relink/relink.sh': '#!/bin/sh\nexit 0\n',
             'relink/link.map': 'synthetic link map\n',
             'relink/link-trace.txt': '/nix/store/test-lib/lib/libfixture.a\n',
             'relink/objects/main.o': 'synthetic object\n',
             'relink/inputs/test-lib/lib/libfixture.a': 'synthetic archive\n',
-            'source/application/LICENSE': (ROOT / 'LICENSE').read_text(),
+            'source/application/LICENSE': (self.project / 'LICENSE').read_text(),
             'source/application/release.json': json.dumps(self.config),
             'source/application/flake.lock': '{}\n',
             'source/nixpkgs.tar.gz': 'synthetic recipes archive\n',
@@ -95,8 +98,10 @@ class ReleaseTests(unittest.TestCase):
                 lines.append(hashlib.sha256(path.read_bytes()).hexdigest() + '  ' + str(path.relative_to(self.materials)))
         (self.materials / 'SHA256SUMS').write_text('\n'.join(lines) + '\n')
 
-    def run_tool(self, *args, ok=True):
-        result = subprocess.run([shutil.which('python3'), str(self.tool), *map(str, args)],
+    def run_tool(self, *args, ok=True, legacy=True):
+        result = subprocess.run([shutil.which('python3'), str(self.tool),
+                                 '--source-dir', str(self.project), '--output-file', str(self.installer),
+                                 *(['--legacy-materials'] if legacy else []), *map(str, args)],
                                 env=self.env, text=True, capture_output=True)
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -115,7 +120,105 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('stale', self.run_tool('--check', ok=False).stderr)
         self.run_tool('--generate')
         self.run_tool('--check')
-        self.assertIn("DEFAULT_VERSION='0.3.1'", (self.project / 'install.sh').read_text())
+        self.assertIn("DEFAULT_VERSION='0.3.1'", self.installer.read_text())
+
+    def split_materials(self):
+        verification = self.materials / 'source/verification'
+        for name in ('cmake/capture_link.py', 'cmake/verify_relink.sh', 'tests/test_cli.py', 'flake.nix'):
+            path = verification / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('# Synthetic verification fixture\n')
+        attrs = {'src': '/nix/store/fixture-application', 'verificationSource': '/nix/store/fixture-verification'}
+        attrs.update(applicationRevision='a' * 40, verificationRevision='a' * 40)
+        for name in ('application', 'verification'):
+            (self.materials / 'source' / name / 'flake.lock').write_text(json.dumps({
+                'nodes': {'nixpkgs': {'locked': {'rev': 'b' * 40, 'type': 'github'}}}}))
+        (self.materials / 'build/application-derivation.json').write_text(json.dumps({'env': attrs}))
+        provenance = {'protocol': 1, 'layout': 'split-source'}
+        for name, attr in [('application', 'src'), ('verification', 'verificationSource')]:
+            provenance[name] = {'store_path': attrs[attr], 'revision': 'a' * 40,
+                                'tree_sha256': tree_hash(self.materials / 'source' / name)}
+        (self.materials / 'build/provenance.json').write_text(json.dumps(provenance))
+        (self.materials / 'build/rebuild.sh').write_text(RECIPE)
+        tool = verification / 'cmake/capture_link.py'
+        (self.materials / 'relink/capture-tool.json').write_text(json.dumps({
+            'path': attrs['verificationSource'] + '/cmake/capture_link.py',
+            'sha256': hashlib.sha256(tool.read_bytes()).hexdigest()}))
+        self.refresh_hashes()
+
+    def package_split(self, ok=True):
+        return self.run_tool('--binary', self.binary, '--materials', self.materials,
+                             '--output', self.output, legacy=False, ok=ok)
+
+    def test_new_exports_require_split_provenance(self):
+        self.assertIn('provenance.json', self.package_split(ok=False).stderr)
+
+    def test_split_source_provenance_and_recipe(self):
+        self.split_materials()
+        self.package_split()
+
+    def test_split_source_tree_tampering_rejected_after_manifest_refresh(self):
+        self.split_materials()
+        (self.materials / 'source/verification/tests/test_cli.py').write_text('# Changed\n')
+        self.refresh_hashes()
+        self.assertIn('provenance', self.package_split(ok=False).stderr)
+
+    def test_split_source_rebuild_must_use_both_roots(self):
+        self.split_materials()
+        (self.materials / 'build/rebuild.sh').write_text('nix build source/application#portable\n')
+        self.refresh_hashes()
+        self.assertIn('two-root', self.package_split(ok=False).stderr)
+
+    def test_split_source_capture_must_match_actual_verification_input(self):
+        self.split_materials()
+        capture = self.materials / 'relink/capture-tool.json'
+        value = json.loads(capture.read_text())
+        value['path'] = '/nix/store/unrecorded-tool/cmake/capture_link.py'
+        capture.write_text(json.dumps(value))
+        self.refresh_hashes()
+        self.assertIn('Capture tool', self.package_split(ok=False).stderr)
+
+    def test_generation_does_not_write_application_source(self):
+        self.assertFalse((self.project / 'install.sh').exists())
+        self.run_tool('--generate', '--output-file', self.project / 'install.sh', ok=False)
+        self.assertFalse((self.project / 'install.sh').exists())
+
+    def test_source_root_is_required_even_when_verification_has_metadata(self):
+        env = dict(self.env)
+        env.pop('SESHPEEK_SOURCE_DIR', None)
+        result = subprocess.run([shutil.which('python3'), str(self.tool), '--generate',
+                                 '--output-file', str(self.installer)], env=env,
+                                text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('SESHPEEK_SOURCE_DIR', result.stderr)
+
+    def test_explicit_installer_template_is_separate_from_source_metadata(self):
+        template = self.base / 'custom-template.sh.in'
+        template.write_text('# Synthetic @NAME@ @VERSION@\n')
+        self.run_tool('--generate', '--installer-template', template)
+        self.assertEqual(self.installer.read_text(), '# Synthetic seshpeek 0.3.0\n')
+
+    def test_split_revisions_must_match_derivation(self):
+        self.split_materials()
+        path = self.materials / 'build/provenance.json'
+        value = json.loads(path.read_text())
+        value['application']['revision'] = 'b' * 40
+        path.write_text(json.dumps(value))
+        self.refresh_hashes()
+        self.assertIn('provenance', self.package_split(ok=False).stderr)
+
+    def test_split_nixpkgs_pin_must_match_application(self):
+        self.split_materials()
+        path = self.materials / 'source/verification/flake.lock'
+        lock = json.loads(path.read_text())
+        lock['nodes']['nixpkgs']['locked']['rev'] = 'c' * 40
+        path.write_text(json.dumps(lock))
+        provenance = self.materials / 'build/provenance.json'
+        value = json.loads(provenance.read_text())
+        value['verification']['tree_sha256'] = tree_hash(path.parent)
+        provenance.write_text(json.dumps(value))
+        self.refresh_hashes()
+        self.assertIn('nixpkgs pins differ', self.package_split(ok=False).stderr)
 
     def test_reject_config_shell_injection(self):
         for field, value in [('name', "bad'; touch /tmp/never; '"),
