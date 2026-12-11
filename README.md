@@ -1,157 +1,56 @@
-# seshpeek
+# seshpeek 検証・配布ツール
 
-![seshpeek — purple terminal wordmark with an angular bracketed eye](assets/brand/logo.svg)
+0.4.x アプリケーションとは別の検証 checkout です。runtime のソース・リリース情報は保持しません。
+この root に対する `cmake -S .` ではなく、外部 source を指定します。[MIT License](LICENSE)。
 
-[![CI](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml/badge.svg)](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml)
-[![Release: 0.4.1](https://img.shields.io/badge/release-0.4.1-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.4.1)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+## 2 roots と exact SHA
 
-ブラウザーのタブ・Cookie・認証候補を調べる C17 製 CLI `seshpeek` / TUI `seshui`。
+アプリケーションと検証ツールを、それぞれ指定済みの **40 桁 commit SHA** で別々に checkout してください。
+両方とも未追跡ファイルを含め clean である必要があります。以下のパス・SHA は実際の固定入力に置換します。
 
-**0.4.x 保守版。** 最新系列は [0.5.0](https://github.com/Captain0hamu/seshpeek/releases/latest)。
-
-## 📦 インストール
-
-### Linux x86_64 — バイナリー（Bash）
-
-```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.1/install.sh
-sh seshpeek-install.sh --prefix "$HOME/.local" --path auto --shell bash
-export PATH="$HOME/.local/bin:$PATH"
-seshpeek --help
-seshui
+```sh
+export SESHPEEK_SOURCE_DIR=/absolute/path/to/application
+export VERIFICATION_DIR=/absolute/path/to/verification
+export SOURCE_SHA=APPLICATION_COMMIT_SHA40
+export VERIFICATION_SHA=VERIFICATION_COMMIT_SHA40
+export BUILD_DIR=/absolute/path/outside-both-checkouts/tests
 ```
 
-要：Linux 5.3+・curl・GNU 系ツール・flock・timeout。
+`source/verification.json` があれば検証 SHA の一致も確認します。ビルド・証跡は両 root の外に置きます。
+`interface.json` が分離インターフェースを定義し、CMake には `BSESS_VERIFICATION_DIR` で検証 root を渡します。
 
-### Linux — ソースからビルド
+## tests / native
 
-<details>
-<summary>先に入れるパッケージ（自分の distro を選択）</summary>
+Nix（flakes 有効）を使う例です。`#tests` は検証依存を提供する開発環境です。
 
-**Debian / Ubuntu**
-
-```bash
-sudo apt-get update
-sudo apt-get install git build-essential cmake ninja-build pkg-config \
-  libsqlite3-dev liblz4-dev libjansson-dev libcurl4-openssl-dev \
-  libssl-dev libglib2.0-dev
+```sh
+nix develop "$VERIFICATION_DIR#tests" -c python3 "$VERIFICATION_DIR/tools/verify-source.py" \
+  --source "$SESHPEEK_SOURCE_DIR" --source-sha "$SOURCE_SHA" \
+  --verification-sha "$VERIFICATION_SHA" --build "$BUILD_DIR" --mode tests
 ```
 
-**Fedora**
+`tests` は installer を build 内に生成し、外部 source のビルドと CTest を実行します。
+`--sanitize` で ASan/UBSan、`--mode native` でテストなしのビルド、`--mode check` で入力検査のみ。
+異なる mode / SHA / sanitizer 設定には別の build directory を使います。
+結果と両 commit は `BUILD_DIR/verification-evidence.json` に記録されます。
 
-```bash
-sudo dnf install git gcc cmake ninja-build pkgconf-pkg-config sqlite-devel \
-  lz4-devel jansson-devel libcurl-devel openssl-devel glib2-devel
+## portable / export
+
+```sh
+PACKAGE=$("$VERIFICATION_DIR/tools/build-portable.sh" --source "$SESHPEEK_SOURCE_DIR")
+nix develop "$VERIFICATION_DIR#tests" -c python3 "$VERIFICATION_DIR/tools/export-portable.py" \
+  "$PACKAGE" /absolute/path/outside-both-checkouts/materials --archive
 ```
 
-**Alpine**（community 有効）
+portable は clean な両 checkout の commit を固定して Nix ビルドします。
+export は実際の derivation 入力から `source/application` と `source/verification` を収録し、
+`build/provenance.json`、`SHA256SUMS`、2 roots の再ビルド手順 `build/rebuild.sh` を出力します。
+通常の source 側 runtime ビルドにはこの checkout や Python は不要です。
 
-```bash
-sudo apk add git build-base cmake ninja-build pkgconf sqlite-dev lz4-dev \
-  jansson-dev curl-dev openssl-dev glib-dev
-```
+## workflow
 
-</details>
-
-```bash
-git clone --branch v0.4.1 https://github.com/Captain0hamu/seshpeek.git
-cd seshpeek
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build build && cmake --install build --prefix "$HOME/.local"
-export PATH="$HOME/.local/bin:$PATH"; seshui
-```
-
-### macOS — ソースからビルド（実験的）
-
-要：Command Line Tools（`xcode-select --install`）・[Homebrew](https://brew.sh/)。Firefox の保存済みデータのみ対応。
-
-```bash
-brew install git cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
-git clone --branch v0.4.1 https://github.com/Captain0hamu/seshpeek.git && cd seshpeek
-export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:\
-$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig"
-```
-
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=OFF -DBSESS_EXPERIMENTAL_DARWIN=ON
-cmake --build build && cmake --install build --prefix "$HOME/.local"
-export PATH="$HOME/.local/bin:$PATH"
-seshui
-```
-
-### Nix — Linux x86_64 / aarch64
-
-要：[Nix](https://nixos.org/download/)（flakes 有効）。
-
-```bash
-nix profile install github:Captain0hamu/seshpeek/v0.4.1
-seshpeek --help
-seshui
-```
-
-#### 一時利用
-
-```bash
-nix run github:Captain0hamu/seshpeek/v0.4.1 -- --help
-nix run github:Captain0hamu/seshpeek/v0.4.1#seshui
-```
-
-### アンインストール — バイナリー導入時
-
-```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.1/install.sh
-sh seshpeek-install.sh --prefix "$HOME/.local" --uninstall
-```
-
-## ⌨️ 使い方
-
-### CLI
-
-```bash
-seshpeek tabs
-seshpeek session --pick
-seshpeek cookies https://example.test/ --name sessionid
-seshpeek session https://example.test/ --json --redact
-seshpeek help session
-```
-
-### TUI
-
-```bash
-seshui
-seshui --redact
-seshui --help
-```
-
-| キー | 操作 |
-|---|---|
-| `hjkl` / 矢印、`Enter` | 移動・戻る・選択 |
-| `b` / `e`、`s` / `c` | メニュー、セッション候補 / Cookie |
-| `v`、`r` | 値の表示切替、更新 |
-| `[` / `]`、`0`、`?` / `q` | 横スクロール、位置リセット、ヘルプ / 終了 |
-
-### 専用ブラウザー — Linux
-
-要：Google Chrome・WebSocket 対応 libcurl。ID は出力値に置換。
-
-```bash
-seshpeek browser launch chrome --temporary --json
-seshpeek tabs -b chrome --instance 'INSTANCE_ID' --json
-seshpeek session -b chrome --instance 'INSTANCE_ID' --tab 'TAB_ID' --redact
-seshpeek browser stop -b chrome --instance 'INSTANCE_ID'
-```
-
-Ubuntu 24.04 の標準 curl は WebSocket 非対応。対応版 curl または Nix を使用。
-
-## 🖥️ 対応範囲
-
-| 環境 | 導入 | 取得機能 |
-|---|---|---|
-| Linux x86_64 | バイナリー / ソース / Nix | Firefox、Chrome（保存済み Cookie は鍵・暗号形式に条件あり） |
-| Linux aarch64 | ソース / Nix | Firefox 検証済み、実 Chrome 未検証 |
-| macOS Apple Silicon / Intel | ソース | Firefox offline のみ |
-| Windows | 未対応 | — |
-
-[MIT License](LICENSE) · [Releases](https://github.com/Captain0hamu/seshpeek/releases)
+`.github/workflows/verify-source.yml` は reusable workflow です。呼出側では workflow 自体も検証 commit に固定し、
+`source_repository`、`source_sha`、`verification_sha` に repository と同じ exact SHA ペアを渡します。
+CI は `source/` と `verification/` に分離して checkout し、テスト・配布証跡に両 SHA を記録します。
+リリース準備は `prepare_release: true`、公開処理は別の `publish-assets.yml` が担当します。
+branch tip をジョブごとに解決し直さず、既存 tag / release は変更しません。
