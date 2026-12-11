@@ -46,6 +46,8 @@ portable は clean な両 checkout の commit を固定して Nix ビルドし�
 export は実際の derivation 入力から `source/application` と `source/verification` を収録し、
 `build/provenance.json`、`SHA256SUMS`、2 roots の再ビルド手順 `build/rebuild.sh` を出力します。
 通常の source 側 runtime ビルドにはこの checkout や Python は不要です。
+配布材料では共通 lock と異なる nixpkgs override を拒否します。
+コピーした2 roots の再ビルドは可能ですが、Git revision がないため再 export は拒否します。
 
 ## workflow
 

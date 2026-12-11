@@ -366,6 +366,7 @@ def main():
         'build/ contains exact Nix derivations (flags, patch/configure hooks and inputs).\n'
         'source/nixpkgs.tar.gz contains the pinned recipes; source/application/ has flake.lock.\n'
         'For the pinned two-root build: sh build/rebuild.sh (requires Nix).\n'
+        'Copied path inputs can rebuild, but cannot be re-exported without exact Git revisions.\n'
         'build/provenance.json records both actual derivation source inputs and their tree hashes.\n'
         'The exported application tree is already Git-visible staging output; no Git repository is needed.\n'
         'For relinking: sh relink/relink.sh (uses the shipped static GNU ld, no Nix/compiler required).\n'

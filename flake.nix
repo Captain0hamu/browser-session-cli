@@ -45,7 +45,15 @@
                 name == "outputs" || name == "result" || pkgs.lib.hasPrefix "result-" name ||
                 (type == "directory" && pkgs.lib.hasPrefix "build" name));
           };
-          portable = application.packages.${system}.portable.overrideAttrs (old: {
+          applicationLock = builtins.fromJSON (builtins.readFile "${application}/flake.lock");
+          verificationLock = builtins.fromJSON (builtins.readFile ./flake.lock);
+          expectedNixpkgs = applicationLock.nodes.nixpkgs.locked;
+          portable = assert pkgs.lib.assertMsg (
+            expectedNixpkgs == verificationLock.nodes.nixpkgs.locked &&
+            (nixpkgs.rev or "") == expectedNixpkgs.rev &&
+            nixpkgs.narHash == expectedNixpkgs.narHash
+          ) "Portable materials require the recorded common nixpkgs lock; nixpkgs overrides are not supported";
+          application.packages.${system}.portable.overrideAttrs (old: {
             nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.python3 ];
             cmakeFlags = (old.cmakeFlags or []) ++ [
               "-DBSESS_PORTABLE_MATERIALS=ON"
