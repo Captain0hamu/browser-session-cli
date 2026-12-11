@@ -1026,7 +1026,8 @@ json_t *bs_live_cookies(const bs_options *o, const char *url, json_t **source, b
     signals_begin(&sig);
     instance i = {0};
     wire w = {.fd = -1};
-    json_t *tabs = NULL, *out = NULL, *result = NULL, *selected = NULL;
+    json_t *tabs = NULL, *out = NULL, *result = NULL;
+    bs_tab_batch metadata = {0};
     char *session = NULL;
     bs_url parsed = {0};
     if (!open_instance(&i, &w, o, e))
@@ -1035,31 +1036,40 @@ json_t *bs_live_cookies(const bs_options *o, const char *url, json_t **source, b
     tabs = tabs_on(&i, &w, e);
     if (!tabs)
         goto done;
-    size_t n;
-    json_t *tab;
-    json_array_foreach(tabs, n, tab)
-    {
-        const char *id = protocol_string(tab, "id"), *taburl = protocol_string(tab, "url"),
-                   *context = protocol_string(tab, "context");
-        if (o->tab && strcmp(o->tab, id))
-            continue;
-        if (o->context && (!context || strcmp(o->context, context)))
-            continue;
-        if (url && strcmp(url, taburl))
-            continue;
-        if (selected) {
-            bs_fail(e, BS_USAGE, "Live URL matches multiple tabs; specify --tab");
-            goto done;
-        }
-        selected = tab;
+    if (!bs_tab_batch_decode(tabs, &metadata, e)) {
+        if (e->code == BS_SOURCE)
+            e->code = BS_PROTOCOL;
+        goto done;
     }
-    if (!selected) {
+    bs_tab_selection selected = bs_tab_select(
+        metadata.items, metadata.count,
+        &(bs_tab_query){.id = o->tab, .url = url, .context = o->context});
+    if (selected.status == BS_TAB_AMBIGUOUS) {
+        bs_fail(e, BS_USAGE, "Live URL matches multiple tabs; specify --tab");
+        goto done;
+    }
+    if (selected.status != BS_TAB_OK) {
         bs_fail(e, BS_SOURCE, "No live tab matches the requested tab, URL and context");
         goto done;
     }
-    const char *id = protocol_string(selected, "id"),
-               *scope_url = url ? url : protocol_string(selected, "url");
-    const char *context = protocol_string(selected, "context");
+    /* Keep tabs alive through post-cookie revalidation: binding borrows its
+     * strings, including nullable context, from this original snapshot. */
+    const bs_tab_metadata binding = metadata.items[selected.index];
+    if (bs_tab_select(metadata.items, metadata.count,
+                      &(bs_tab_query){.id = binding.id}).status != BS_TAB_OK) {
+        bs_fail(e, BS_USAGE, "Live URL matches multiple tabs; specify --tab");
+        goto done;
+    }
+    if (o->tab_binding && bs_tab_revalidate(o->tab_binding, metadata.items,
+                                           metadata.count).status != BS_TAB_OK) {
+        bs_fail(e, BS_SOURCE, "No live tab matches the requested tab, URL and context");
+        goto done;
+    }
+    if (!bs_tab_binding_usable(&binding)) {
+        bs_fail(e, BS_PROTOCOL, "Browser returned an incomplete tab");
+        goto done;
+    }
+    const char *id = binding.id, *scope_url = binding.url, *context = binding.context;
     if (!bs_url_parse(scope_url, &parsed, e))
         goto done;
     if (chrome) {
@@ -1087,6 +1097,7 @@ json_t *bs_live_cookies(const bs_options *o, const char *url, json_t **source, b
         goto done;
     }
     out = json_array();
+    size_t n;
     json_t *c;
     json_array_foreach(cookies, n, c)
     {
@@ -1107,17 +1118,12 @@ json_t *bs_live_cookies(const bs_options *o, const char *url, json_t **source, b
     }
     /* Revalidate scope after retrieval: navigation must not silently change a tab. */
     json_t *after = tabs_on(&i, &w, e);
-    bool stable = false;
-    if (after) {
-        json_array_foreach(after, n, tab)
-        {
-            const char *ctx = protocol_string(tab, "context");
-            if (!strcmp(protocol_string(tab, "id"), id) &&
-                !strcmp(protocol_string(tab, "url"), scope_url) &&
-                ((!ctx && !context) || (ctx && context && !strcmp(ctx, context))))
-                stable = true;
-        }
-    }
+    bs_tab_batch fresh = {0};
+    bool stable = after && bs_tab_batch_decode(after, &fresh, e) &&
+                  bs_tab_revalidate(&binding, fresh.items, fresh.count).status == BS_TAB_OK;
+    if (e->code == BS_SOURCE)
+        e->code = BS_PROTOCOL;
+    bs_tab_batch_free(&fresh);
     json_decref(after);
     if (!stable) {
         if (!e->code)
@@ -1136,6 +1142,7 @@ done:
     bs_url_free(&parsed);
     free(session);
     json_decref(result);
+    bs_tab_batch_free(&metadata);
     json_decref(tabs);
     wire_close(&w);
     instance_free(&i);

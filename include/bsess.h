@@ -3,6 +3,7 @@
 
 #include "bsess_brand.h"
 #include "bsess_cookie.h"
+#include "bsess_tab.h"
 
 #include <jansson.h>
 #include <stdbool.h>
@@ -28,6 +29,9 @@ typedef struct {
     const char *browser, *profile, *tab, *url, *context, *top_level_site;
     const char *instance, *backend, *format, *output, *binary, *patterns, *key_store;
     const char *command, *color, *name;
+    /* Optional in-process metadata binding, not a CLI filter. Borrowed from
+     * the caller's retained tab snapshot through live acquisition. */
+    const bs_tab_metadata *tab_binding;
     bool pick, help;
     bool fetch, all, cookies, session, redact, headless, temporary;
     long timeout_ms;
@@ -55,6 +59,11 @@ json_t *bs_read_json(const char *path, bs_error *e);
 bool bs_write_new(const char *path, const char *data, size_t size, bs_error *e);
 char *bs_runtime_root(bs_error *e);
 const char *bs_str(const json_t *o, const char *key);
+/* Transactional borrowed decoders: failure never publishes a partial view.
+ * Caller starts batches empty and frees their arrays before replacing JSON. */
+bool bs_tab_decode(const json_t *record, bs_tab_metadata *out, bs_error *e);
+bool bs_tab_batch_decode(const json_t *records, bs_tab_batch *out, bs_error *e);
+bool bs_tab_cache_decode(const json_t *record, bs_tab_cache *out, bs_error *e);
 /* New environment names take precedence; BSESS_* remains a compatibility alias. */
 const char *bs_env(const char *suffix);
 

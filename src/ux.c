@@ -11,31 +11,6 @@
 #include <unistd.h>
 
 #define REF_CACHE "tab-refs.json"
-#define REF_TTL 300
-
-static bool short_ref(const char *s)
-{
-    if (!s || *s < '1' || *s > '9')
-        return false;
-    while (*s >= '0' && *s <= '9')
-        ++s;
-    if (*s++ != ':' || *s < '1' || *s > '9')
-        return false;
-    while (*s >= '0' && *s <= '9')
-        ++s;
-    return !*s;
-}
-
-static const char *offline_ref(json_t *tab)
-{
-    const char *id = bs_str(tab, "id"), *gen = bs_str(tab, "generation");
-    if (!id || !gen || !*gen)
-        return NULL;
-    size_t n = strlen(gen);
-    if (strncmp(id, gen, n) || id[n] != ':' || !short_ref(id + n + 1))
-        return NULL;
-    return id + n + 1;
-}
 
 static char *owned_string(const char *s, bs_error *e)
 {
@@ -160,17 +135,22 @@ static json_t *cache_entries(json_t *tabs, bool annotate, bs_error *e)
     size_t i;
     json_array_foreach(tabs, i, tab)
     {
-        const char *ref = offline_ref(tab);
+        bs_tab_metadata view;
+        if (!bs_tab_decode(tab, &view, e)) {
+            json_decref(entries);
+            return NULL;
+        }
+        const char *ref = bs_tab_offline_ref(&view);
         if (!ref)
             continue;
-        const char *context = json_string_value(json_object_get(tab, "context"));
+        const char *context = view.context;
         if (!context) {
             json_decref(entries);
             bs_fail(e, BS_SOURCE, "Offline tab has no context");
             return NULL;
         }
-        json_t *entry = json_pack("{s:s,s:s,s:s,s:s}", "ref", ref, "id", bs_str(tab, "id"),
-                                  "context", context, "generation", bs_str(tab, "generation"));
+        json_t *entry = json_pack("{s:s,s:s,s:s,s:s}", "ref", ref, "id", view.id,
+                                  "context", context, "generation", view.generation);
         if (!entry || json_array_append_new(entries, entry)) {
             json_decref(entries);
             goto oom;
@@ -246,7 +226,7 @@ char *bs_ux_resolve(const char *ref, json_t *tabs, const char *profile, const bs
         bs_fail(e, BS_USAGE, "Specify a tab ID; run " BS_APP_NAME " tabs first");
         return NULL;
     }
-    if (!short_ref(ref))
+    if (!bs_tab_short_ref(ref))
         return owned_string(ref, e);
     json_t *cache = load_cache(e);
     if (!cache)
@@ -256,43 +236,21 @@ char *bs_ux_resolve(const char *ref, json_t *tabs, const char *profile, const bs
         json_decref(cache);
         return NULL;
     }
-    json_t *created = json_object_get(cache, "created");
-    json_t *scope = json_object_get(cache, "context");
-    json_t *entries = json_object_get(cache, "entries");
+    bs_tab_cache saved = {0};
+    bs_tab_batch current = {0};
     time_t now = time(NULL);
-    const char *saved_profile = bs_str(cache, "profile");
-    const char *context = o ? o->context : NULL;
-    bool valid = json_integer_value(json_object_get(cache, "version")) == 1 &&
-                 json_is_integer(created) && now != (time_t)-1 &&
-                 json_integer_value(created) <= (json_int_t)now &&
-                 json_integer_value(created) >= (json_int_t)now - REF_TTL && saved_profile &&
-                 !strcmp(identity, saved_profile) &&
-                 (context ? json_is_string(scope) && !strcmp(context, json_string_value(scope))
-                          : json_is_null(scope));
-    json_t *current = valid ? cache_entries(tabs, false, e) : NULL;
-    if (valid)
-        valid = current && json_is_array(entries) && json_equal(entries, current);
-    json_decref(current);
-    const char *id = NULL;
-    if (valid) {
-        json_t *entry;
-        size_t i;
-        json_array_foreach(entries, i, entry)
-        {
-            const char *candidate = bs_str(entry, "ref");
-            if (candidate && !strcmp(candidate, ref)) {
-                if (id) {
-                    valid = false;
-                    break;
-                }
-                id = bs_str(entry, "id");
-            }
-        }
-    }
-    char *out = valid && id ? owned_string(id, e) : NULL;
-    if (!valid || !id)
+    bs_tab_selection selected = {BS_TAB_CHANGED, 0};
+    if (bs_tab_cache_decode(cache, &saved, e) && bs_tab_batch_decode(tabs, &current, e))
+        selected = bs_tab_cache_resolve(&saved, identity, o ? o->context : NULL,
+                                        now != (time_t)-1, (int64_t)now,
+                                        current.items, current.count, ref);
+    char *out = selected.status == BS_TAB_OK
+                    ? owned_string(saved.entries.items[selected.index].id, e) : NULL;
+    if (selected.status != BS_TAB_OK && !e->code)
         bs_fail(e, BS_SOURCE,
-                "Tab ref expired or metadata changed; run " BS_APP_NAME " tabs again");
+                 "Tab ref expired or metadata changed; run " BS_APP_NAME " tabs again");
+    bs_tab_batch_free(&current);
+    bs_tab_batch_free(&saved.entries);
     json_decref(cache);
     return out;
 }
@@ -362,15 +320,17 @@ char *bs_ux_pick(json_t *records, bool profiles, bs_error *e)
             if (json_is_true(json_object_get(record, "default")))
                 fputs(" [default]", stderr);
         } else {
-            const char *ref = bs_str(record, "ref");
-            picker_text(*ref ? ref : bs_str(record, "id"));
+            bs_tab_metadata tab;
+            if (!bs_tab_decode(record, &tab, e))
+                return NULL;
+            picker_text(tab.ref && *tab.ref ? tab.ref : tab.id);
             fputs(" | context ", stderr);
-            picker_text(bs_str(record, "context"));
+            picker_text(tab.context);
             fputs(" | ", stderr);
-            const char *title = bs_str(record, "title");
+            const char *title = tab.title;
             picker_text(title && *title ? title : "(untitled)");
             fputs(" | ", stderr);
-            picker_text(bs_str(record, "url"));
+            picker_text(tab.url);
         }
         fputc('\n', stderr);
     }
@@ -401,7 +361,21 @@ char *bs_ux_pick(json_t *records, bool profiles, bs_error *e)
         return NULL;
     }
     record = json_array_get(records, (size_t)(choice - 1));
-    const char *id = bs_str(record, profiles ? "path" : "id");
+    const char *id;
+    if (profiles) {
+        id = bs_str(record, "path");
+    } else {
+        bs_tab_batch tabs = {0};
+        if (!bs_tab_batch_decode(records, &tabs, e))
+            return NULL;
+        id = tabs.items[(size_t)(choice - 1)].id;
+        bs_tab_selection found = bs_tab_select(tabs.items, tabs.count, &(bs_tab_query){.id = id});
+        bs_tab_batch_free(&tabs);
+        if (!id || found.status != BS_TAB_OK) {
+            bs_fail(e, BS_SOURCE, "Selected metadata has no unique identifier");
+            return NULL;
+        }
+    }
     if (!id || !*id) {
         bs_fail(e, BS_SOURCE, "Selected metadata has no usable identifier");
         return NULL;

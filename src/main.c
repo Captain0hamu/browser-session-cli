@@ -599,6 +599,7 @@ int main(int argc, char **argv)
     json_t *result = NULL, *tabs = NULL, *cookies = NULL, *source = NULL, *bundles = NULL;
     char *profile = NULL, *selected_url = NULL, *selected_context = NULL;
     char *browser = NULL, *selected_tab = NULL;
+    bs_tab_metadata selected_binding = {0};
     double start = bs_now(), profile_ms = 0, tabs_ms = 0, cookies_ms = 0, classify_ms = 0;
     int pos = 0, rc = 0;
     if (argc == 1 && !tui_entry) {
@@ -910,10 +911,20 @@ int main(int argc, char **argv)
         tabs = live ? bs_live_tabs(&o, &e) : bs_ff_tabs(profile, &e);
         if (!tabs)
             goto error;
-        if (o.context && !live)
-            for (size_t i = json_array_size(tabs); i > 0; i--)
-                if (strcmp(bs_str(json_array_get(tabs, i - 1), "context"), o.context))
+        /* Scope metadata listings / aliases, but never hide a duplicate formal
+         * ID before the ID-first selection below. Live IDs are always opaque. */
+        if (o.context && !live && (!o.tab || bs_tab_short_ref(o.tab)))
+            for (size_t i = json_array_size(tabs); i > 0; i--) {
+                bool keep;
+                {
+                    bs_tab_metadata view;
+                    if (!bs_tab_decode(json_array_get(tabs, i - 1), &view, &e))
+                        goto error;
+                    keep = bs_tab_matches(&view, &(bs_tab_query){.context = o.context});
+                }
+                if (!keep)
                     json_array_remove(tabs, i - 1);
+            }
         if (!live && !bs_ux_refs(tabs, profile, &o, !strcmp(cmd, "tabs"), &e))
             goto error;
         tabs_ms = (bs_now() - stage) * 1000;
@@ -933,17 +944,22 @@ int main(int argc, char **argv)
             json_t *fresh = live ? bs_live_tabs(&o, &e) : bs_ff_tabs(profile, &e);
             if (!fresh)
                 goto error;
-            json_t *before = NULL, *after = NULL, *item;
-            size_t index;
-            json_array_foreach(tabs, index, item) if (!strcmp(bs_str(item, "id"), selected_tab))
-                before = item;
-            json_array_foreach(fresh, index, item) if (!strcmp(bs_str(item, "id"), selected_tab))
-                after = item;
-            if (!before || !after || strcmp(bs_str(before, "url"), bs_str(after, "url")) ||
-                strcmp(bs_str(before, "context"), bs_str(after, "context")) ||
-                strcmp(bs_str(before, "generation"), bs_str(after, "generation"))) {
+            bs_tab_batch before = {0}, after = {0};
+            bool stable = false;
+            if (bs_tab_batch_decode(tabs, &before, &e) &&
+                bs_tab_batch_decode(fresh, &after, &e)) {
+                bs_tab_selection chosen = bs_tab_select(
+                    before.items, before.count, &(bs_tab_query){.id = selected_tab});
+                stable = chosen.status == BS_TAB_OK &&
+                         bs_tab_revalidate(&before.items[chosen.index], after.items,
+                                           after.count).status == BS_TAB_OK;
+            }
+            bs_tab_batch_free(&before);
+            bs_tab_batch_free(&after);
+            if (!stable) {
                 json_decref(fresh);
-                bs_fail(&e, BS_SOURCE, "Selected tab changed; run session --pick again");
+                if (!e.code)
+                    bs_fail(&e, BS_SOURCE, "Selected tab changed; run session --pick again");
                 goto error;
             }
             json_decref(tabs);
@@ -965,37 +981,46 @@ int main(int argc, char **argv)
                 goto error;
             goto done;
         }
-        size_t i;
-        json_t *tab, *found = NULL;
-        json_array_foreach(tabs, i, tab) if (!strcmp(bs_str(tab, "id"), o.tab))
-        {
-            if (found) {
-                bs_fail(&e, BS_SOURCE, "Ambiguous tab ID");
-                goto error;
-            }
-            found = tab;
-        }
-        if (!found) {
-            bs_fail(&e, BS_SOURCE, "Tab ID is absent or stale; run tabs again");
+        bs_tab_batch decoded = {0};
+        if (!bs_tab_batch_decode(tabs, &decoded, &e))
+            goto error;
+        /* Formal IDs are opaque. Establish uniqueness before checking scope. */
+        bs_tab_selection chosen =
+            bs_tab_select(decoded.items, decoded.count, &(bs_tab_query){.id = o.tab});
+        bs_tab_metadata found = {0};
+        if (chosen.status == BS_TAB_OK)
+            found = decoded.items[chosen.index];
+        bs_tab_batch_free(&decoded);
+        if (chosen.status != BS_TAB_OK) {
+            bs_fail(&e, BS_SOURCE, chosen.status == BS_TAB_AMBIGUOUS
+                                       ? "Ambiguous tab ID"
+                                       : "Tab ID is absent or stale; run tabs again");
             goto error;
         }
-        const char *url = bs_str(found, "url"), *context = bs_str(found, "context");
-        if (o.url && strcmp(o.url, url)) {
+        if (!bs_tab_matches(&found, &(bs_tab_query){.url = o.url})) {
             bs_fail(&e, BS_SOURCE, "Tab URL changed or does not match --url");
             goto error;
         }
-        if (o.context && strcmp(o.context, context)) {
+        if (!bs_tab_matches(&found, &(bs_tab_query){.context = o.context})) {
             bs_fail(&e, BS_SOURCE, "Tab context does not match --context");
             goto error;
         }
-        selected_url = strdup(url);
-        selected_context = strdup(context);
-        if (!selected_url || !selected_context) {
+        if (!bs_tab_binding_usable(&found) || (!live && !found.context)) {
+            bs_fail(&e, BS_SOURCE, "Selected tab has incomplete binding metadata");
+            goto error;
+        }
+        if (live) {
+            selected_binding = found;
+            o.tab_binding = &selected_binding;
+        }
+        selected_url = strdup(found.url);
+        selected_context = found.context ? strdup(found.context) : NULL;
+        if (!selected_url || (found.context && !selected_context)) {
             bs_fail(&e, BS_IO, "Out of memory");
             goto error;
         }
         o.url = selected_url;
-        if (*selected_context)
+        if (selected_context)
             o.context = selected_context;
         if (!strcmp(cmd, "urls")) {
             result = json_pack("[s]", o.redact ? "[redacted]" : o.url);

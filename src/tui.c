@@ -264,16 +264,34 @@ static bool begin_job(tui_state *state, request kind, bool redacted)
             set_status(state, "Select a tab or an explicit URL scope first.");
             return false;
         }
+        bs_tab_metadata binding;
+        bs_error error = {0};
+        if (!bs_tab_decode(tab, &binding, &error)) {
+            set_status(state, "The selected tab metadata is invalid; refresh metadata.");
+            return false;
+        }
         if (!state->options.url) {
-            const char *id = bs_str(tab, "id");
-            if (!*id) {
+            if (!bs_tab_binding_usable(&binding)) {
                 set_status(state, "The selected tab has no stable ID; refresh metadata.");
                 return false;
             }
-            OPTION("--tab", id);
+            bs_tab_batch tabs = {0};
+            bool unique = bs_tab_batch_decode(state->tabs, &tabs, &error) &&
+                          bs_tab_select(tabs.items, tabs.count,
+                                        &(bs_tab_query){.id = binding.id}).status == BS_TAB_OK;
+            bs_tab_batch_free(&tabs);
+            if (!unique) {
+                set_status(state, "The selected tab has no unique ID; refresh metadata.");
+                return false;
+            }
+            OPTION("--tab", binding.id);
+            /* Snapshot only: never persist a displayed context in options.
+             * Explicit URL pseudo-records provide no tab binding evidence. */
+            if (!state->options.context)
+                OPTION("--context", binding.context);
         }
         /* Bind a live ID to the URL that was actually displayed, too. */
-        OPTION("--url", state->options.url ? state->options.url : bs_str(tab, "url"));
+        OPTION("--url", state->options.url ? state->options.url : binding.url);
         OPTION("--top-level-site", state->options.top_level_site);
         OPTION("--patterns", state->options.patterns);
         OPTION("--key-store", state->options.key_store);
@@ -410,12 +428,26 @@ static void finish_job(tui_state *state)
         bool valid = json_is_array(data);
         size_t index;
         json_t *item;
-        json_array_foreach(data, index, item)
-        {
-            if (!json_is_object(item) || !json_is_string(json_object_get(item, "id")) ||
-                (job->kind == REQUEST_TABS && !json_is_string(json_object_get(item, "url"))))
-                valid = false;
+        bs_tab_batch tabs = {0};
+        bs_error error = {0};
+        size_t initial = 0;
+        if (job->kind == REQUEST_TABS) {
+            valid = bs_tab_batch_decode(data, &tabs, &error);
+            if (valid && state->options.tab) {
+                bs_tab_selection found = bs_tab_select(
+                    tabs.items, tabs.count, &(bs_tab_query){.id = state->options.tab});
+                if (found.status == BS_TAB_ABSENT)
+                    found = bs_tab_select(tabs.items, tabs.count,
+                                          &(bs_tab_query){.ref = state->options.tab});
+                if (found.status == BS_TAB_OK)
+                    initial = found.index;
+            }
+        } else {
+            json_array_foreach(data, index, item)
+                if (!json_is_object(item) || !json_is_string(json_object_get(item, "id")))
+                    valid = false;
         }
+        bs_tab_batch_free(&tabs);
         if (!valid) {
             set_status(state, "The CLI backend returned invalid metadata.");
         } else {
@@ -424,16 +456,8 @@ static void finish_job(tui_state *state)
             *destination = json_incref(data);
             state->view.screen = job->kind == REQUEST_PROFILES ? BS_TUI_PROFILES : BS_TUI_TABS;
             state->view.selected = state->view.first = 0;
-            if (job->kind == REQUEST_TABS && state->options.tab) {
-                json_array_foreach(data, index, item)
-                {
-                    if (!strcmp(bs_str(item, "id"), state->options.tab) ||
-                        !strcmp(bs_str(item, "ref"), state->options.tab)) {
-                        state->view.selected = index;
-                        break;
-                    }
-                }
-            }
+            if (job->kind == REQUEST_TABS)
+                state->view.selected = initial;
             if (job->kind == REQUEST_TABS)
                 state->tab_selected = state->view.selected;
             set_status(
@@ -501,9 +525,9 @@ static void load_tabs(tui_state *state)
     json_decref(state->tabs);
     state->tabs = NULL;
     if (state->options.url) {
-        json_t *scope = json_pack("{s:s,s:s,s:s,s:s}", "id", "explicit-url", "url",
+        json_t *scope = json_pack("{s:s,s:s,s:s,s:s?}", "id", "explicit-url", "url",
                                   state->options.url, "title", "Explicit URL scope", "context",
-                                  state->options.context ? state->options.context : "default");
+                                  state->options.context);
         state->tabs = json_array();
         if (!scope || !state->tabs || json_array_append(state->tabs, scope))
             set_status(state, "Cannot allocate the explicit URL scope.");
