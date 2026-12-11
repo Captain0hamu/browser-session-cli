@@ -48,7 +48,9 @@ json_t *bs_firefox_registry_roots(bs_error *e)
         return NULL;
     }
     json_t *roots = json_array();
-    const char *suffixes[] = {".mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox"};
+    const char *suffixes[] = {".mozilla/firefox", ".var/app/org.mozilla.firefox/.mozilla/firefox",
+                              ".var/app/org.mozilla.firefox/config/mozilla/firefox",
+                              "snap/firefox/common/.mozilla/firefox"};
     for (size_t i = 0; roots && i < sizeof suffixes / sizeof suffixes[0]; i++) {
         char *path = NULL;
         if (asprintf(&path, "%s/%s", home, suffixes[i]) < 0 ||

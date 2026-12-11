@@ -10,7 +10,8 @@ typedef enum {
     BS_TUI_INPUT_NONE,
     BS_TUI_INPUT_KEY,
     BS_TUI_INPUT_PAGE_UP,
-    BS_TUI_INPUT_PAGE_DOWN
+    BS_TUI_INPUT_PAGE_DOWN,
+    BS_TUI_INPUT_CURSOR
 } bs_tui_input_kind;
 
 typedef struct {

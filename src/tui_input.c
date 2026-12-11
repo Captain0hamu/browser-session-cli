@@ -20,7 +20,7 @@ bs_tui_input_event bs_tui_input_byte(bs_tui_input *input, unsigned char value, d
                                                             : BS_TUI_INPUT_PAGE_DOWN};
         if (escape == 2 && value >= 'A' && value <= 'D') {
             static const unsigned char keys[] = {'k', 'j', 'l', 'h'};
-            return (bs_tui_input_event){BS_TUI_INPUT_KEY, keys[value - 'A']};
+            return (bs_tui_input_event){BS_TUI_INPUT_CURSOR, keys[value - 'A']};
         }
     }
     if (value == 27) {

@@ -164,7 +164,9 @@ void bs_tui_render(FILE *out, const bs_tui_view *view)
         return;
     }
     if (columns < 60 || rows < 16) {
-        label(out, 1, columns, "q quit | Resize to at least 60x16", view->color);
+        label(out, 1, columns, view->screen == BS_TUI_URL
+                                  ? "Ctrl-C quit | Resize to at least 60x16"
+                                  : "q quit | Resize to at least 60x16", view->color);
         if (rows > 1)
             label(out, 2, columns, BS_APP_NAME " TUI: terminal too small", false);
         return;
@@ -194,6 +196,7 @@ void bs_tui_render(FILE *out, const bs_tui_view *view)
                           : view->screen == BS_TUI_PROFILES ? "Profiles / managed instances"
                           : view->screen == BS_TUI_TABS     ? "Tabs: ref / context / title / URL"
                           : view->screen == BS_TUI_ACTIONS  ? "Choose extraction item"
+                          : view->screen == BS_TUI_URL      ? "Enter URL scope"
                           : view->redacted                  ? "Result [REDACTED]"
                                                             : "Result [VALUES VISIBLE]";
     label(out, 5, columns, view->help ? "Help / key bindings" : heading, view->color);
@@ -212,6 +215,13 @@ void bs_tui_render(FILE *out, const bs_tui_view *view)
             "Extraction is not server authentication; no HTTP sent."};
         for (unsigned i = 0; i < capacity && i < sizeof help / sizeof help[0]; ++i)
             label(out, 7 + i, columns, help[i], false);
+    } else if (view->screen == BS_TUI_URL) {
+        line = line_new(columns);
+        text(&line, "URL> ");
+        text(&line, view->url_input ? view->url_input : "");
+        draw(out, 7, &line, false, false);
+        label(out, 8, columns, "HTTP/HTTPS only; saved Chrome tabs are not read.", false);
+        label(out, 9, columns, "q/h/b and other printable keys enter text, not commands.", false);
     } else if (view->screen == BS_TUI_RESULT) {
         const char *cursor = view->result ? view->result
                                          : "No result. Use e to choose an extraction item.";
@@ -252,11 +262,14 @@ void bs_tui_render(FILE *out, const bs_tui_view *view)
     text(&line, view->busy ? "Working | " : "Status: ");
     text(&line, view->status ? view->status : "Ready");
     draw(out, rows - 3, &line, false, false);
-    label(out, rows - 2, columns, "h back | j/k move | l/Enter select | ? help | q quit", false);
-    label(out, rows - 1, columns,
-          view->screen == BS_TUI_RESULT
-              ? "[/] horizontal | 0 reset | b browser | e items | v values"
-              : "b browser | e items | s session | c cookies | r refresh | v values (result)",
-          false);
+    label(out, rows - 2, columns,
+          view->screen == BS_TUI_URL ? "Enter validate | Esc cancel | Ctrl-C/D quit"
+                                    : "h back | j/k move | l/Enter select | ? help | q quit", false);
+    const char *footer = view->screen == BS_TUI_URL
+                             ? "Backspace delete | Ctrl-U clear | 4096 bytes maximum"
+                         : view->screen == BS_TUI_RESULT
+                             ? "[/] horizontal | 0 reset | b browser | e items | u URL | v values"
+                             : "u URL | b browser | e items | s session | c cookies | r refresh";
+    label(out, rows - 1, columns, footer, false);
     label(out, rows, columns, "Candidates only; extraction is not authentication.", false);
 }
