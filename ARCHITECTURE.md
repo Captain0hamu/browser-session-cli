@@ -85,6 +85,8 @@ cache は ref / id / context / generation の四つだけを保存し、URL・ti
 
 TUI は既知の選択 context を子 process の引数 snapshot にだけ渡します。
 browser / profile を変えた後の options に持ち越しません。
+不明な context はこの exec 境界をまたいで固定せず、子 CLI の初回取得が binding の起点になります。
+従って TUI 表示から取得完了までの完全な snapshot 保証は主張しません。
 明示 URL の表示用 record は実 tab binding ではなく、generation や context の証拠を捏造しません。
 profile 探索・TUI worker の lifetime・元の表示用 JSON は、この段階では移行対象外です。
 

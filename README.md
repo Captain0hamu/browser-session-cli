@@ -36,6 +36,8 @@ seshpeek cookies https://example.test/ --name sessionid
 seshpeek session https://example.test/ --json --redact
 ```
 
+![seshpeek CLI demo](assets/demo/cli.gif)
+
 ## インストール
 
 ### Linux x86_64
