@@ -117,6 +117,12 @@ macOS の通常 build は同じ application list、offline 専用 manual driver 
 
 ## 開発と配布を分ける
 
+portableのheader依存記録は、Ninjaのobjectごとの依存先と件数を保持し、object名順に正規化します。
+build時刻由来の `deps mtime` と並列compile完了順は配布証跡へ持ち込みません。
+依存先の順序・重複・pathは保持し、件数不一致・重複object・stale/不正recordは失敗にします。
+0.5.4ではこのmtime/record順序だけでNixのwhole-output比較が失敗し、raw binaryは一致しました。
+raw binary一致とpackage全体の再現性は別gateとして検証します。
+
 **普段:** `./dev test` → 必要な検証 tools を取得 → CMake → CTest。
 未commit の source / tests を試せます。test registry は CMake の一つだけです。
 Python は検証環境の依存で、通常 build / runtime の依存ではありません。
