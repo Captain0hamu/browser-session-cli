@@ -3,7 +3,7 @@
 ![seshpeek — purple terminal wordmark with an angular bracketed eye](assets/brand/logo.svg)
 
 [![CI](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml/badge.svg)](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml)
-[![Release: 0.3.0](https://img.shields.io/badge/release-0.3.0-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.3.0)
+[![Release: 0.4.0](https://img.shields.io/badge/release-0.4.0-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.4.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Firefox / Google Chrome のタブや Cookie を調査し、認証や CSRF に関連する情報の候補を抽出する CLI / TUI ツール。
@@ -14,7 +14,7 @@ Firefox / Google Chrome のタブや Cookie を調査し、認証や CSRF に関
 | コマンド | 用途 |
 |---|---|
 | `seshpeek` | CLI。対象や出力形式を指定して調査・スクリプト連携 |
-| `seshui` | TUI。ブラウザー・調査対象・抽出項目を画面上で選択（開発版） |
+| `seshui` | TUI。ブラウザー・調査対象・抽出項目を画面上で選択 |
 
 旧名 `bsess` も CLI の互換コマンドとして利用できる。
 
@@ -29,47 +29,44 @@ Firefox / Google Chrome のタブや Cookie を調査し、認証や CSRF に関
 ## 📦 インストール
 
 > [!NOTE]
-> **公開版は 0.3.0（Linux x86_64・CLI のみ）。** `seshui` を含む開発版 0.4.0 は未リリース。
-> 開発版の定義は [release.json](release.json)、公開済みの配布物は [Releases](https://github.com/Captain0hamu/seshpeek/releases) で確認できる。
+> **0.4.0 は CLI / TUI を同梱（公開バイナリーは Linux x86_64 のみ）。**
+> バージョンの定義は [release.json](release.json)、配布物は [Releases](https://github.com/Captain0hamu/seshpeek/releases) で確認できる。
+> 旧版 0.3.0 は CLI のみで、インストーラーによる PATH の自動設定には非対応。
 
 | 導入方法 | 対象 | 利用できるコマンド |
 |---|---|---|
-| 1. 公開バイナリー | Linux x86_64 | `seshpeek`（0.3.0） |
-| 2. ソースからビルド | Linux x86_64 / aarch64、実験的 macOS | `seshpeek` / `seshui`（開発版）※ |
-| 3. Nix | Linux x86_64 / aarch64 | `seshpeek` / `seshui`（開発版）※ |
+| 1. 公開バイナリー | Linux x86_64 | `seshpeek` / `seshui` |
+| 2. ソースからビルド | Linux x86_64 / aarch64、実験的 macOS | `seshpeek` / `seshui` ※ |
+| 3. Nix | Linux x86_64 / aarch64 | `seshpeek` / `seshui` ※ |
 
 ※ TUI は Linux x86_64 / aarch64、macOS の Apple Silicon / Intel で疑似端末テストを確認済み。macOS の取得機能は Firefox の保存済みデータに限定。
 
 ### 1. 公開バイナリー — Linux x86_64
 
-導入先は `$HOME/.local`。公開版のインストーラーは PATH を自動設定しない。
+導入先は `$HOME/.local`。以下は Bash 向けに PATH を自動設定する例。
 
 ```bash
-curl -fL -o seshpeek-install-0.3.0.sh \
-  https://github.com/Captain0hamu/seshpeek/releases/download/v0.3.0/install.sh
-less seshpeek-install-0.3.0.sh
-sh seshpeek-install-0.3.0.sh --version 0.3.0 --prefix "$HOME/.local" --dry-run
-sh seshpeek-install-0.3.0.sh --version 0.3.0 --prefix "$HOME/.local"
+curl -fL -o seshpeek-install-0.4.0.sh \
+  https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.0/install.sh
+less seshpeek-install-0.4.0.sh
+sh seshpeek-install-0.4.0.sh --version 0.4.0 --prefix "$HOME/.local" \
+  --path auto --shell bash --dry-run
+sh seshpeek-install-0.4.0.sh --version 0.4.0 --prefix "$HOME/.local" \
+  --path auto --shell bash
 export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
+seshui
 ```
 
-インストーラーには POSIX sh、curl、GNU 系の基本コマンド、`flock`、`sha256sum` または `shasum` が必要。Alpine Linux の BusyBox だけでは動作要件を満たさない。
+インストーラーには POSIX sh、curl、GNU 系の基本コマンド（`stat -c`、`mv -T`、属性保持対応の `cp`、バイト単位指定対応の `dd`、`grep -a -F -x -b` など）、`flock`、`timeout`、`sha256sum` または `shasum` が必要。Alpine Linux の BusyBox だけでは動作要件を満たさない。
+Linux カーネル 5.3 以降の API が必要だが、バージョン条件だけで sandbox を含む実行環境の互換性を保証するものではない。
 アンインストールする場合は、同じスクリプトに `--prefix "$HOME/.local" --uninstall` を指定して実行する。ARM 向けの公式配布バイナリーは未提供。
 
 <details>
-<summary>開発版インストーラーの PATH 設定（ローカルの配布ファイルを使う場合）</summary>
-
-`main` ブランチの [install.sh](install.sh) は PATH の自動設定に対応している（**公開版 0.3.0 のスクリプトにはない機能**）。
-開発版 0.4.0 に一致する配布ファイル一式を手元に用意した場合は、リポジトリ内で以下を実行できる。0.4.0 のネットワーク経由の配布はまだ行っていない。
-
-```bash
-sh ./install.sh --artifact-dir /absolute/path/to/verified-assets \
-  --prefix "$HOME/.local" --path auto --shell bash
-```
+<summary>インストーラーの PATH 設定</summary>
 
 - `--shell` には `bash` / `zsh` / `fish` を指定できる（省略時は `$SHELL` から自動判定）。
-- `--path auto` はシェル設定ファイルへの追記、`--path print` は設定コマンドの表示のみ、`--path none` は設定の省略を行う。
+- `--path auto`（既定）はシェル設定ファイルへの追記、`--path print` は設定コマンドの表示のみ、`--path none` は設定の省略を行う。
 - 実行前の確認には `--dry-run` を使用できる。設定後は新しいターミナルを開いて反映させる。
 - Home Manager などでシェル設定を管理している場合は、`print` または `none` を選択する。
 
@@ -120,7 +117,7 @@ Ubuntu 24.04 の標準 curl 8.5 は WebSocket に非対応のため、保存済�
 <summary>macOS のビルド手順 — 実験的な Firefox 対応</summary>
 
 対応しているのは Apple Silicon / Intel 環境の **Firefox の保存済みデータ**のみ（Chrome / Keychain、専用ブラウザーの起動・取得には未対応）。
-0.3.0 ではなく `main` ブランチのソースコードを使用し、Apple のコマンドライン開発ツールと Homebrew を準備したうえで、リポジトリ内で以下を実行する。
+0.4.0 のソースコードを使用し、Apple のコマンドライン開発ツールと Homebrew を準備したうえで、リポジトリ内で以下を実行する。
 
 ```bash
 brew install cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
@@ -141,7 +138,7 @@ Mac 向けの配布バイナリーやインストーラーは提供されてお�
 
 #### PATH を次回以降も有効にする
 
-公開版 0.3.0 のインストーラーや CMake でインストールした場合は、以下の設定が必要。
+CMake でインストールした場合や、インストーラーで PATH の自動設定を省略した場合は、以下の設定を行う。
 
 - **Bash:** `~/.bashrc` に `export PATH="$HOME/.local/bin:$PATH"` を追記する（ログイン時に `.bashrc` を読み込まない構成では、`.bash_profile` や `.profile` に記述する）。
 - **Zsh:** `${ZDOTDIR:-$HOME}/.zshrc` に同じ `export` 行を追記する。
@@ -220,7 +217,7 @@ seshpeek browser stop -b chrome --instance 'INSTANCE_ID'
 - ログイン操作は起動したブラウザー上で行う。一時プロファイルの状態は終了後に破棄される。
 - Firefox では WebDriver BiDi、Google Chrome では CDP を使用する。ブラウザーによるページ取得やログイン時には通信が発生する。
 
-### TUI — 開発版 0.4.0
+### TUI
 
 ```bash
 seshui
@@ -258,7 +255,7 @@ seshui --browser chrome --backend offline \
 
 ## 🖥️ 対応状況
 
-以下は開発版の検証範囲。**公開版 0.3.0 の配布対象は Linux x86_64 のみ**。
+以下はソースからのビルドを含む検証範囲。**0.4.0 の公開バイナリーの配布対象は Linux x86_64 のみ**。
 
 | 環境 | CLI の検証範囲 | TUI |
 |---|---|---|
