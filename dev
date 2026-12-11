@@ -85,6 +85,6 @@ verification=$(CDPATH= cd -P -- "$verification" && pwd)
 echo 'dev: UNVERIFIED local development run; dirty trees allowed; no release provenance.' >&2
 if [ "$use_nix" = yes ]; then
     command -v nix >/dev/null 2>&1 || die '--nix requires Nix with flakes enabled'
-    exec nix develop "path:$verification#tests" -c sh "$verification/tools/develop.sh" --source "$source" --mode "$mode" --sanitize "$sanitize" --test "$selector" -- "$@"
+    exec nix develop "path:$verification#tests" --no-write-lock-file -c sh "$verification/tools/develop.sh" --source "$source" --mode "$mode" --sanitize "$sanitize" --test "$selector" -- "$@"
 fi
 exec sh "$verification/tools/develop.sh" --source "$source" --mode "$mode" --sanitize "$sanitize" --test "$selector" -- "$@"
