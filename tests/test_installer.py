@@ -6,6 +6,7 @@ Linux x86_64 on every test runner; unsupported-target tests override that model.
 No result here establishes actual native artifact support on the runner's CPU.
 """
 import hashlib
+import faulthandler
 import json
 import os
 import re
@@ -24,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):
+        # Preserve the active test name and Python wait stack before CTest's
+        # independent 600s deadline. This does not extend or suppress failures.
+        faulthandler.dump_traceback_later(60, repeat=True)
+        self.addCleanup(faulthandler.cancel_dump_traceback_later)
         self.temp = tempfile.TemporaryDirectory(prefix='installer-', dir='/tmp/opencode' if Path('/tmp/opencode').is_dir() else None)
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
@@ -1222,4 +1227,4 @@ sys.exit(subprocess.run([REAL] + args).returncode)
 
 
 if __name__ == '__main__':
-    unittest.main()
+    unittest.main(verbosity=2)
