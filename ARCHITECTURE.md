@@ -117,6 +117,13 @@ macOS の通常 build は同じ application list、offline 専用 manual driver 
 
 ## 開発と配布を分ける
 
+Firefoxのprofile解決では、`offline.c` 内のprivate scanで条件に一致するdistinct pathを数えます。
+明示ID/name/pathの一致とdefault-marked候補だけのscanで、同じpath判定を共有します。
+先行する不一致aliasは後続の一致aliasを抑制しません。結果recordは既存配列からのborrowです。
+registry取得・filesystem確認・owned path・error文言は既存wrapperの責務のままです。
+明示directoryの優先、用途別default選択とlegacyの一意性要求、default wrapperの再探索を維持します。
+Chrome・managed instanceの選択方針やcompletionには、このFirefox-local helperを適用しません。
+
 portableのheader依存記録は、Ninjaのobjectごとの依存先と件数を保持し、object名順に正規化します。
 build時刻由来の `deps mtime` と並列compile完了順は配布証跡へ持ち込みません。
 依存先の順序・重複・pathは保持し、件数不一致・重複object・stale/不正recordは失敗にします。

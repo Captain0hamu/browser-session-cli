@@ -295,6 +295,43 @@ json_t *bs_ff_profiles(bs_error *e)
     return out;
 }
 
+static bool profile_matches(json_t *item, const char *selection, bool defaults_only)
+{
+    if (defaults_only && !json_is_true(json_object_get(item, "default")))
+        return false;
+    return !selection || !*selection || !strcmp(selection, bs_str(item, "id")) ||
+           !strcmp(selection, bs_str(item, "name")) || !strcmp(selection, bs_str(item, "path"));
+}
+
+/* Count paths only among qualifying aliases. The returned record is borrowed
+ * from profiles; discovery, directory checks and owned paths stay in callers. */
+static size_t distinct_profiles(json_t *profiles, const char *selection, bool defaults_only,
+                                json_t **match)
+{
+    size_t found = 0, i;
+    json_t *item;
+    *match = NULL;
+    json_array_foreach(profiles, i, item)
+    {
+        if (!profile_matches(item, selection, defaults_only))
+            continue;
+        bool seen = false;
+        for (size_t j = 0; j < i; ++j) {
+            json_t *prior = json_array_get(profiles, j);
+            if (profile_matches(prior, selection, defaults_only) &&
+                !strcmp(bs_str(prior, "path"), bs_str(item, "path"))) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            *match = item;
+            ++found;
+        }
+    }
+    return found;
+}
+
 char *bs_ff_profile(const char *selection, bs_error *e)
 {
     struct stat st;
@@ -317,27 +354,7 @@ char *bs_ff_profile(const char *selection, bs_error *e)
     if (!profiles)
         return NULL;
     json_t *match = NULL;
-    size_t found = 0, i;
-    json_t *item;
-    json_array_foreach(profiles, i, item)
-    {
-        if (!selection || !*selection || !strcmp(selection, bs_str(item, "id")) ||
-            !strcmp(selection, bs_str(item, "name")) || !strcmp(selection, bs_str(item, "path"))) {
-            bool seen = false;
-            for (size_t j = 0; j < i; ++j) {
-                json_t *prior = json_array_get(profiles, j);
-                if ((!selection || !*selection || !strcmp(selection, bs_str(prior, "id")) ||
-                     !strcmp(selection, bs_str(prior, "name")) ||
-                     !strcmp(selection, bs_str(prior, "path"))) &&
-                    !strcmp(bs_str(prior, "path"), bs_str(item, "path")))
-                    seen = true;
-            }
-            if (!seen) {
-                match = item;
-                ++found;
-            }
-        }
-    }
+    size_t found = distinct_profiles(profiles, selection, false, &match);
     char *result = NULL;
     if (found == 1) {
         const char *path = bs_str(match, "path");
@@ -364,26 +381,10 @@ char *bs_ff_profile(const char *selection, bs_error *e)
 
 char *bs_ff_default_profile(bs_error *e)
 {
-    json_t *profiles = bs_ff_profiles(e), *item, *match = NULL;
+    json_t *profiles = bs_ff_profiles(e), *match = NULL;
     if (!profiles)
         return NULL;
-    size_t defaults = 0, i;
-    json_array_foreach(profiles, i, item)
-    {
-        if (json_is_true(json_object_get(item, "default"))) {
-            bool seen = false;
-            for (size_t j = 0; j < i; ++j) {
-                json_t *prior = json_array_get(profiles, j);
-                if (json_is_true(json_object_get(prior, "default")) &&
-                    !strcmp(bs_str(prior, "path"), bs_str(item, "path")))
-                    seen = true;
-            }
-            if (seen)
-                continue;
-            match = item;
-            defaults++;
-        }
-    }
+    size_t defaults = distinct_profiles(profiles, NULL, true, &match);
     char *result;
     if (defaults > 1) {
         bs_fail(e, BS_USAGE,
