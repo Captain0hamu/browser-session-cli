@@ -8,14 +8,14 @@
 
 ブラウザーのタブ・Cookie・認証候補を調べる C17 製 CLI `seshpeek` / TUI `seshui`。
 
-**0.4.x 保守版。** 最新系列は [0.5.0](https://github.com/Captain0hamu/seshpeek/releases/latest)。
+main は 0.4.1 本体を整理した系列です。公開最新版は [Releases](https://github.com/Captain0hamu/seshpeek/releases/latest)。
 
 ## 📦 インストール
 
 ### Linux x86_64 — バイナリー（Bash）
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.1/install.sh
+curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
 sh seshpeek-install.sh --prefix "$HOME/.local" --path auto --shell bash
 export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
@@ -55,7 +55,7 @@ sudo apk add git build-base cmake ninja-build pkgconf sqlite-dev lz4-dev \
 </details>
 
 ```bash
-git clone --branch v0.4.1 https://github.com/Captain0hamu/seshpeek.git
+git clone https://github.com/Captain0hamu/seshpeek.git
 cd seshpeek
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build && cmake --install build --prefix "$HOME/.local"
@@ -68,7 +68,7 @@ export PATH="$HOME/.local/bin:$PATH"; seshui
 
 ```bash
 brew install git cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
-git clone --branch v0.4.1 https://github.com/Captain0hamu/seshpeek.git && cd seshpeek
+git clone https://github.com/Captain0hamu/seshpeek.git && cd seshpeek
 export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:\
 $(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig"
 ```
@@ -86,7 +86,7 @@ seshui
 要：[Nix](https://nixos.org/download/)（flakes 有効）。
 
 ```bash
-nix profile install github:Captain0hamu/seshpeek/v0.4.1
+nix profile install github:Captain0hamu/seshpeek
 seshpeek --help
 seshui
 ```
@@ -94,14 +94,14 @@ seshui
 #### 一時利用
 
 ```bash
-nix run github:Captain0hamu/seshpeek/v0.4.1 -- --help
-nix run github:Captain0hamu/seshpeek/v0.4.1#seshui
+nix run github:Captain0hamu/seshpeek -- --help
+nix run github:Captain0hamu/seshpeek#seshui
 ```
 
 ### アンインストール — バイナリー導入時
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.1/install.sh
+curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
 sh seshpeek-install.sh --prefix "$HOME/.local" --uninstall
 ```
 
@@ -125,33 +125,19 @@ seshui --redact
 seshui --help
 ```
 
-| キー | 操作 |
-|---|---|
-| `hjkl` / 矢印、`Enter` | 移動・戻る・選択 |
-| `b` / `e`、`s` / `c` | メニュー、セッション候補 / Cookie |
-| `v`、`r` | 値の表示切替、更新 |
-| `[` / `]`、`0`、`?` / `q` | 横スクロール、位置リセット、ヘルプ / 終了 |
-
-### 専用ブラウザー — Linux
-
-要：Google Chrome・WebSocket 対応 libcurl。ID は出力値に置換。
-
-```bash
-seshpeek browser launch chrome --temporary --json
-seshpeek tabs -b chrome --instance 'INSTANCE_ID' --json
-seshpeek session -b chrome --instance 'INSTANCE_ID' --tab 'TAB_ID' --redact
-seshpeek browser stop -b chrome --instance 'INSTANCE_ID'
-```
+TUI のキーは `?`、CLI の詳細は `seshpeek --help`。
 
 Ubuntu 24.04 の標準 curl は WebSocket 非対応。対応版 curl または Nix を使用。
 
 ## 🖥️ 対応範囲
 
-| 環境 | 導入 | 取得機能 |
-|---|---|---|
-| Linux x86_64 | バイナリー / ソース / Nix | Firefox、Chrome（保存済み Cookie は鍵・暗号形式に条件あり） |
-| Linux aarch64 | ソース / Nix | Firefox 検証済み、実 Chrome 未検証 |
-| macOS Apple Silicon / Intel | ソース | Firefox offline のみ |
-| Windows | 未対応 | — |
+Linux x86_64 / aarch64、macOS Apple Silicon / Intel（Firefox offline のみ）。Windows 未対応。
+Chrome の鍵・暗号形式には制約があり、aarch64 の実 Chrome は未検証。
+
+## 検証・配布 tools
+
+通常 build は Python 不要。tests・監査・installer 生成・static 配布材料は
+[`verification` branch](https://github.com/Captain0hamu/seshpeek/tree/verification) に分離。
+CI は [`verification.json`](verification.json) の固定 tools SHA で対象 commit を検証します。
 
 [MIT License](LICENSE) · [Releases](https://github.com/Captain0hamu/seshpeek/releases)
