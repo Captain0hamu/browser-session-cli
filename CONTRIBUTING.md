@@ -50,6 +50,8 @@ maintainer が統合時に扱います。自動 cache の branch や編集は勝
 | normalized JSON と borrowed view の境界 | `src/cookie_json.c` | 境界 tests、任意の追加 field / null / 順序の回帰確認 |
 | session role / evidence / grouping / warnings | `src/session.c` | `test_session_model.c` / `test_session_model.py` |
 | session の JSON 互換性・staging | `src/session_json.c` | `test_session_model.py`、CLI integration / UX tests |
+| tab 選択 / binding 再検証 / short ref・TTL | `src/tab.c` | `test_tab_model.c`、UX / live protocol tests |
+| tab / ref cache の JSON 境界 | `src/tab_json.c` | metadata 型・cache schema・順序・追加fieldの回帰確認 |
 
 まず意味を担当する pure core の test を追加し、その後 browser adapter と CLI の回帰を確認します。
 単に使わない JSON field を削除して test を通すのではなく、元 record の追加情報が出力まで残ることも確認します。
@@ -58,4 +60,12 @@ maintainer が統合時に扱います。自動 cache の branch や編集は勝
 ```sh
 ./dev test --nix --test 'cookie|session|integration'
 ./dev test --nix --sanitize --test 'cookie|session|integration'
+```
+
+tab の変更では、最初に focused test、その後 picker / live / TUI まで確認します。
+nullable な binding と、条件省略を許す query を混同しないでください。
+
+```sh
+./dev test --nix --test 'tab-model|ux|live-protocol|tui'
+./dev test --nix --sanitize --test 'tab-model|ux|live-protocol|tui'
 ```

@@ -33,7 +33,7 @@ JSON の decode / encode に失敗した場合は error を返し、不完全な
 
 ## 移行境界 — 全体を型付けしたとは主張しない
 
-今回の対象は Cookie selection と session classification / grouping です。
+今回の対象は Cookie selection、session classification / grouping、tab binding / ref validation です。
 取得 adapter、CLI orchestration、TUI records、既存 renderer には `json_t *` が残ります。
 `bs_session_bundles()` は既存 caller の出力互換性を守るための境界です。
 これらを全て一度に変更せず、JSON 契約を tests で固定した上で domain 単位に移します。
@@ -59,6 +59,35 @@ domain / path の既存規則、取得時と最終出力前の期限確認を維
 特に Chrome の URL scope 判定は ciphertext / key access より前、exact name / candidate 判定は取得後です。
 name に合わないから鍵のエラーを隠す、といった処理順の変更は行いません。
 
+期限確認の最終選択だけは配列全体に同じ時刻 snapshot を使います（0.5.2 から）。
+旧実装の各 record ごとの時計読み取りとは、選択中に期限を迎える境界で結果が異なり得ます。
+取得側の各 record の確認と最終 pass は別々で、操作全体を一つの時刻に固定するわけではありません。
+
+## Tab binding と query は別の意味
+
+tab metadata は id / URL / context / generation / ref / title の borrowed view です。
+batch が所有するのは view 配列だけで、文字列や元 record は所有しません。
+元 record を交換・破棄・redact する前に view を使い終えます。
+
+**query** の NULL は「その条件を指定しない」。**binding** の NULL context は「不明という状態」です。
+選んだ tab の binding を再検証するとき、query の省略条件を代用してはいけません。
+取得前の未知 context が既知の空文字へ変わるケースも、同一 binding とは扱いません。
+
+CLI の正式 ID 選択は、まず ID の一意性を確認し、その後 URL / context を照合します。
+live では取得前の一致と、取得後の ID / URL / context / generation 再検証を両方行います。
+URL は query / fragment を含む完全一致、context も完全一致で、Cookie 選択の numeric alias 判定とは別です。
+live の generation は instance identity であり、navigation counter ではありません。
+
+offline の短 ref は generation と canonical profile identity、requested context、
+ordered な ref 一覧全体に結び付け、300秒以内だけ許可します。正式 ID の有効期間を300秒にする機能ではありません。
+cache は ref / id / context / generation の四つだけを保存し、URL・title・raw profile path・値は保存しません。
+ファイル所有権・symlink・private directory の検査は既存 I/O 境界に残します。
+
+TUI は既知の選択 context を子 process の引数 snapshot にだけ渡します。
+browser / profile を変えた後の options に持ち越しません。
+明示 URL の表示用 record は実 tab binding ではなく、generation や context の証拠を捏造しません。
+profile 探索・TUI worker の lifetime・元の表示用 JSON は、この段階では移行対象外です。
+
 ## 開発と配布を分ける
 
 **普段:** `./dev test` → 必要な検証 tools を取得 → CMake → CTest。
@@ -74,9 +103,10 @@ static 配布では実際に使用した source / objects / library sources / re
 ## English summary
 
 Acquisition adapters read browser-specific data; domain logic classifies it; presentation adapters serialize or render it.
-Cookie selection and session classification share borrowed metadata and explicit typed state, rather than treating JSON key lookups as their domain model.
+Cookie selection, session classification, and tab binding validation use explicit typed state rather than JSON key lookups as their domain model.
 Candidate identification never implies successful server authentication, and unknown metadata must remain unknown.
 
 Views must not outlive their backing records or survive record replacement. Time is an explicit input to selection. Unused fields stay in the original record, preserving arbitrary protocol metadata and output order.
+Tab queries have optional constraints; bindings preserve nullable identity, including unknown versus known-empty context. IDs and complete URLs remain opaque exact strings. Offline short references validate the entire ordered snapshot and a 300-second cache window; live acquisition validates before and after reading cookies.
 This is an incremental migration, not a claim that the whole application is JSON-free. Existing acquisition payloads, output envelopes, profiles/tabs and TUI contracts remain JSON-based at explicit compatibility boundaries.
 Local development allows edited working trees through `./dev test`; immutable source/tool pairing is reserved for CI and distribution. Both paths delegate to CMake and CTest.
