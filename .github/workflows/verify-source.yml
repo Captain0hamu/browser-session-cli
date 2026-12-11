@@ -124,6 +124,11 @@ jobs:
         run: |
           nix develop ./verification#tests --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file -c \
             python3 verification/tools/verify-source.py --source source --source-sha "$SOURCE_SHA" --verification-sha "$VERIFICATION_SHA" --build "$RUNNER_TEMP/build-asan" --mode tests --sanitize
+      - name: Synthetic real TUI demo and terminal cleanup
+        run: |
+          name=$(python3 -c 'import json; print(json.load(open("source/release.json"))["name"])')
+          nix develop ./verification#tests --no-write-lock-file -c \
+            env DEMO_BINARY="$RUNNER_TEMP/build-release/$name" python3 verification/tests/test_demo.py
       - name: Main default is an unwrapped native ELF
         run: |
           nix build ./source --no-write-lock-file --out-link "$RUNNER_TEMP/native-result"

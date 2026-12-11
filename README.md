@@ -1,6 +1,6 @@
 # seshpeek 検証・配布ツール
 
-0.4.x アプリケーションとは別の検証 checkout です。runtime のソース・リリース情報は保持しません。
+0.5.x アプリケーションの検証ツールです。runtime のソース・リリース情報は保持しません。
 この root に対する `cmake -S .` ではなく、外部 source を指定します。[MIT License](LICENSE)。
 
 ## 日常の編集・テスト（dirty working tree 可）
@@ -20,12 +20,12 @@
 `tools/develop.sh` は CMake configure / build / CTest と installer 生成だけを行い、
 両 working tree の未 commit 編集を許可します。指定 checkout を fetch / checkout せず、
 アプリの `build-dev/{host,nix}/{normal,sanitize}` を使用します。
-`./dev demo -- --binary PATH` は `tools/demo.py` へ委譲します。
+`./dev demo -- --binary PATH --run` は合成データの TUI を起動します。
 テストの追加先は `tests/`、登録の正は `cmake/register_tests.cmake` です。
 bootstrap / local runner の合成 guard は `python3 tests/test_develop.py` で実行できます
 （アプリ root は `SESHPEEK_SOURCE_DIR` で指定）。ネットワーク・実 browser は不要です。
 
-これは **未検証のローカル開発実行** で、release provenance を生成しません。
+これは **working tree に対するローカル test** で、release provenance を生成しません。
 CI / release には以下の strict な `verify-source.py` を引き続き使います。
 
 ## CI / release: 2 roots と exact SHA

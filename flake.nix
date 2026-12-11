@@ -17,7 +17,7 @@
           native = with pkgs; [ cmake ninja pkg-config ];
           curlWs = pkgs.curl.override { websocketSupport = true; };
           libraries = (with pkgs; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [ curlWs ];
-          python = pkgs.python3.withPackages (p: [ p.pygobject3 p.cryptography ]);
+          python = pkgs.python3.withPackages (p: [ p.pygobject3 p.cryptography p.pillow p.pyte ]);
           tests = native ++ libraries ++ [ python ] ++ (with pkgs; [
             bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools
           ]);
@@ -82,11 +82,13 @@
             tests = pkgs.mkShell {
               packages = tests;
               BSESS_TEST_PYTHON = "${python}/bin/python3";
+              DEMO_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
             };
             browsers = pkgs.mkShell ({
               packages = tests ++ [ pkgs.firefox pkgs.geckodriver ] ++
                 pkgs.lib.optionals (system == "x86_64-linux") [ pkgs.google-chrome ];
               BSESS_TEST_PYTHON = "${python}/bin/python3";
+              DEMO_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf";
               BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
             } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
               BSESS_CHROME_BINARY = "${pkgs.google-chrome}/bin/google-chrome-stable";
