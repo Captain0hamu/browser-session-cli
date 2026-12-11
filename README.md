@@ -3,7 +3,32 @@
 0.4.x アプリケーションとは別の検証 checkout です。runtime のソース・リリース情報は保持しません。
 この root に対する `cmake -S .` ではなく、外部 source を指定します。[MIT License](LICENSE)。
 
-## 2 roots と exact SHA
+## 日常の編集・テスト（dirty working tree 可）
+
+アプリ checkout で `./dev test --nix` を実行すれば、pin 済みの検証ツール取得と
+依存環境の準備を含めて実行できます。SHA の手入力や第2 checkout の手動作成は不要です。
+`--nix` を省略すると host の依存を使います。`--sanitize` は別 build directory、
+`--test REGEX` は既存 CTest registry の選択です。
+
+検証ツールを編集している場合は、アプリ側から指定します。
+
+```sh
+/path/to/application/dev test --nix --verification "$PWD"
+/path/to/application/dev test --verification "$PWD" --test tui
+```
+
+`tools/develop.sh` は CMake configure / build / CTest と installer 生成だけを行い、
+両 working tree の未 commit 編集を許可します。指定 checkout を fetch / checkout せず、
+アプリの `build-dev/{host,nix}/{normal,sanitize}` を使用します。
+`./dev demo -- --binary PATH` は `tools/demo.py` へ委譲します。
+テストの追加先は `tests/`、登録の正は `cmake/register_tests.cmake` です。
+bootstrap / local runner の合成 guard は `python3 tests/test_develop.py` で実行できます
+（アプリ root は `SESHPEEK_SOURCE_DIR` で指定）。ネットワーク・実 browser は不要です。
+
+これは **未検証のローカル開発実行** で、release provenance を生成しません。
+CI / release には以下の strict な `verify-source.py` を引き続き使います。
+
+## CI / release: 2 roots と exact SHA
 
 アプリケーションと検証ツールを、それぞれ指定済みの **40 桁 commit SHA** で別々に checkout してください。
 両方とも未追跡ファイルを含め clean である必要があります。以下のパス・SHA は実際の固定入力に置換します。
