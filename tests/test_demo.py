@@ -85,6 +85,14 @@ class Demo(unittest.TestCase):
                         demo.capture_cli(Path(sys.executable), root, env, ("-c", program))
                 self.assertFalse(root.exists())
 
+    def test_cli_capture_does_not_load_rendering_dependencies(self):
+        with mock.patch.dict(sys.modules, {"pyte": None, "PIL": None}):
+            with demo.sandbox(Path(sys.executable)) as (root, _, env, _):
+                data = demo.capture_cli(Path(sys.executable), root, env,
+                                        ("-c", "print('synthetic capture')"))
+                self.assertIn(b"synthetic capture", data)
+        self.assertFalse(root.exists())
+
     def test_cli_capture_timeout_cleans_child(self):
         with demo.sandbox(Path(sys.executable)) as (root, _, env, _):
             terminal = demo.Recorder([sys.executable, "-c", "import time; time.sleep(30)"], root, env)

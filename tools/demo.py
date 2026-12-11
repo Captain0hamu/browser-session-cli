@@ -149,10 +149,7 @@ def interactive(command, root, env):
 
 class Recorder:
     def __init__(self, command, root, env):
-        import pyte
-        self.screen = pyte.Screen(COLS, ROWS)
-        self.stream = pyte.Stream(self.screen)
-        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.screen = self.stream = self.decoder = None
         self.raw = bytearray()
         self.master, self.slave = pty.openpty()
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
@@ -168,7 +165,16 @@ class Recorder:
         os.close(self.master)
         os.close(self.slave)
 
+    def _emulate(self):
+        # Raw CLI capture and cleanup guards need only the standard library.
+        if self.screen is None:
+            import pyte
+            self.screen = pyte.Screen(COLS, ROWS)
+            self.stream = pyte.Stream(self.screen)
+            self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
     def wait(self, predicate, timeout=8):
+        self._emulate()
         deadline = time.monotonic() + timeout
         while True:
             text = "\n".join(self.screen.display)
@@ -193,6 +199,7 @@ class Recorder:
             self.stream.feed(self.decoder.decode(chunk))
 
     def step(self, keys, text, selected=None):
+        self._emulate()
         if keys:
             # Discard the previous screen's predicate until the next real redraw.
             self.screen.reset()
