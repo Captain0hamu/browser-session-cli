@@ -63,6 +63,63 @@ class Demo(unittest.TestCase):
             self.assertTrue(profile.is_relative_to(root))
         self.assertFalse(root.exists())
 
+    def test_cli_discovery_registry_and_exception_cleanup(self):
+        with self.assertRaisesRegex(RuntimeError, "cleanup"):
+            with demo.sandbox(Path("/synthetic-binary")) as (root, profile, env, _):
+                registry = Path(env["HOME"]) / ".mozilla/firefox/profiles.ini"
+                self.assertIn("IsRelative=0\nPath=" + str(profile), registry.read_text())
+                self.assertEqual(registry.stat().st_mode & 0o777, 0o600)
+                raise RuntimeError("cleanup")
+        self.assertFalse(root.exists())
+
+    def test_cli_requires_output_and_disallows_run(self):
+        with self.assertRaises(SystemExit) as result, mock.patch("sys.stderr"):
+            demo.main(["--binary", "/synthetic", "--cli", "--run"])
+        self.assertEqual(result.exception.code, 2)
+
+    def test_cli_capture_rejects_dummy_values_and_failed_process(self):
+        for program in ("print('DUMMY-SESSION')", "print('TEST-CSRF')", "raise SystemExit(3)"):
+            with self.subTest(program=program):
+                with demo.sandbox(Path(sys.executable)) as (root, _, env, _):
+                    with self.assertRaises(RuntimeError):
+                        demo.capture_cli(Path(sys.executable), root, env, ("-c", program))
+                self.assertFalse(root.exists())
+
+    def test_cli_capture_timeout_cleans_child(self):
+        with demo.sandbox(Path(sys.executable)) as (root, _, env, _):
+            terminal = demo.Recorder([sys.executable, "-c", "import time; time.sleep(30)"], root, env)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "Timed out"):
+                    terminal.capture(timeout=0.1)
+            finally:
+                terminal.close()
+            self.assertIsNotNone(terminal.process.poll())
+        self.assertFalse(root.exists())
+
+    @unittest.skipUnless(os.environ.get("DEMO_BINARY"), "set DEMO_BINARY for real CLI recording")
+    def test_real_cli_pty_gif_and_redaction(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as name:
+            output = Path(name) / "cli.gif"
+            self.assertEqual(demo.main(["--cli", "--binary", os.environ["DEMO_BINARY"],
+                                        "--output", str(output), "--font",
+                                        str(demo.font_path(os.environ.get("DEMO_FONT")))]), 0)
+            metadata = json.loads(output.with_suffix(".json").read_text())
+            self.assertEqual(metadata["mode"], "cli")
+            self.assertEqual(metadata["gif_sha256"], demo.sha(output))
+            self.assertEqual([item["argv"][1:] for item in metadata["commands"]],
+                             [list(args) for args in demo.CLI_COMMANDS])
+            self.assertTrue(all(item["exit_code"] == 0 for item in metadata["commands"]))
+            self.assertGreater(metadata["commands"][-1]["pages"], 1)
+            self.assertTrue(all(value not in output.with_suffix(".json").read_text()
+                                for _, _, value in demo.COOKIES))
+            duration = sum(frame["duration_ms"] for frame in metadata["frames"])
+            self.assertGreaterEqual(duration, 15000)
+            self.assertLessEqual(duration, 20000)
+            with Image.open(output) as image:
+                self.assertEqual(image.n_frames, len(metadata["frames"]))
+                self.assertEqual(image.size, (1096, 708))
+
     @unittest.skipUnless(os.environ.get("DEMO_BINARY"), "set DEMO_BINARY for actual PTY/GIF test")
     def test_real_pty_gif(self):
         from PIL import Image
