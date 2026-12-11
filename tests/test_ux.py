@@ -283,6 +283,43 @@ class UX(unittest.TestCase):
         self.assertTrue(all("redact" in line.lower() for line in redacted))
         self.assertNotIn("example.test", "\n".join(redacted))
 
+    def test_firefox_alias_default_preference_differs_from_legacy_unspecified(self):
+        self.registry([False, False])
+        registry = self.root / ".mozilla/firefox/profiles.ini"
+        with registry.open("a") as file:
+            file.write(f"[Profile7]\nName=preferred\nIsRelative=0\n"
+                       f"Path={self.profile}\nDefault=1\n")
+        profiles = json.loads(self.run_cli("profiles", "--json").stdout)
+        self.assertEqual([p["id"] for p in profiles], ["Profile0", "Profile1", "Profile7"])
+        self.assertEqual([p["default"] for p in profiles], [False, False, True])
+        for command, target in (("tabs", ()), ("urls", ()),
+                                ("session", (URL,)), ("cookies", (URL,))):
+            with self.subTest(command=command):
+                automatic = json.loads(self.run_cli(command, *target, "--json").stdout)
+                explicit = json.loads(self.run_cli(command, *target, "--profile", "preferred",
+                                                    "--json").stdout)
+                if command in ("tabs", "urls"):
+                    self.assertEqual(automatic, explicit)
+                else:
+                    key = "sessions" if command == "session" else "cookies"
+                    self.assertEqual(automatic[key], explicit[key])
+        error = self.run_cli("extract", "-b", "firefox", "--url", URL, "-ac", code=2)
+        self.assertIn("Firefox profile selection is ambiguous", error.stderr)
+        self.assertEqual(json.loads(self.run_cli("extract", "-b", "firefox", "--url", URL,
+            "-ac", "--profile", "Profile7", "--json").stdout)["count"], 4)
+
+    def test_firefox_explicit_directory_bypasses_malformed_registry(self):
+        self.registry([True])
+        (self.root / ".mozilla/firefox/profiles.ini").write_text("x" * 8192 + "\n")
+        for command, target in (("tabs", ()), ("cookies", (URL,))):
+            with self.subTest(command=command):
+                self.command(command, *target, "--json")
+                error = self.run_cli(command, *target, "--json", code=3)
+                self.assertIn("Invalid Firefox profile registry", error.stderr)
+        missing = self.run_cli("tabs", "--profile", str(self.root / "missing"), code=3)
+        self.assertIn("Cannot access profile directory", missing.stderr)
+        self.assertNotIn("registry", missing.stderr)
+
     def test_metadata_commands_do_not_open_cookie_database(self):
         self.db.close()
         (self.profile / "cookies.sqlite").unlink()

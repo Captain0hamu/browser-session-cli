@@ -1,5 +1,6 @@
 """Synthetic-only offline backend tests; run inside `nix develop`."""
 import ctypes
+import itertools
 import json
 import os
 from pathlib import Path
@@ -177,6 +178,82 @@ class OfflineTests(unittest.TestCase):
         profiles = {p["name"]: p["default"] for p in self.command("profiles")}
         self.assertEqual(profiles, {"synthetic": True, "other": False})
         self.assertEqual(self.command("default"), str(self.profile))
+
+    def test_matching_alias_order_preserves_selection_and_listing(self):
+        # A nonmatching alias of the same path must not hide a later match.
+        records = [("Profile7", "unrelated"), ("Profile2", "selected"),
+                   ("Profile9", "selected")]
+        registry = self.profile.parent / "profiles.ini"
+        for order in itertools.permutations(records):
+            with self.subTest(order=order):
+                registry.write_text("".join(
+                    f"[{id}]\nName={name}\nIsRelative=1\nPath=synthetic.default\n"
+                    for id, name in order))
+                profiles = self.command("profiles")
+                self.assertEqual([(p["id"], p["name"]) for p in profiles], list(order))
+                self.assertEqual([p["path"] for p in profiles], [str(self.profile)] * 3)
+                for selection in ("selected", "Profile2", "", str(self.profile)):
+                    self.assertEqual(self.command("profile", selection), str(self.profile))
+                self.assertEqual(self.command("profile"), str(self.profile))
+
+    def test_duplicate_name_counts_distinct_matching_paths(self):
+        other = self.profile.parent / "other"
+        other.mkdir()
+        self.registry("[Profile1]\nName=selected\nIsRelative=1\nPath=synthetic.default\n"
+                      "[Profile2]\nName=selected\nIsRelative=1\nPath=other\n"
+                      "[Profile3]\nName=selected\nIsRelative=1\nPath=other\n")
+        for selection in ("selected", ""):
+            error = self.command("profile", selection, code=2)
+            self.assertEqual(error.stderr,
+                "offline error 2: Firefox profile selection is ambiguous; run profiles, "
+                "then use --profile ID or session --pick\n")
+        self.assertEqual(self.command("profile", "Profile1"), str(self.profile))
+        self.assertEqual(self.command("profile", "Profile2"), str(other))
+
+    def test_default_counts_only_default_marked_aliases(self):
+        other = self.profile.parent / "other"
+        other.mkdir()
+        registry = self.profile.parent / "profiles.ini"
+        for flags in ((False, True, False), (True, False, False), (True, True, False),
+                      (False, True, True)):
+            with self.subTest(defaults=flags):
+                registry.write_text("".join(
+                    f"[Profile{i}]\nName=alias{i}\nIsRelative=1\nPath={path}\n"
+                    f"Default={int(default)}\n"
+                    for i, (path, default) in enumerate(zip(
+                        ("synthetic.default", "synthetic.default", "other"), flags))))
+                self.assertEqual([p["default"] for p in self.command("profiles")], list(flags))
+                if flags[2]:
+                    error = self.command("default", code=2)
+                    self.assertEqual(error.stderr,
+                        "offline error 2: Multiple default profiles; run profiles and use "
+                        "--profile ID or session --pick\n")
+                else:
+                    self.assertEqual(self.command("default"), str(self.profile))
+                # Legacy unspecified selection deliberately ignores default preference.
+                self.command("profile", code=2)
+
+    def test_profile_directory_bypass_and_errors_precede_registry_discovery(self):
+        registry = self.profile.parent / "profiles.ini"
+        registry.write_text("x" * 8192 + "\n")
+        self.assertEqual(self.command("profile", self.profile / ".." / self.profile.name),
+                         str(self.profile))
+        for command in (("profiles",), ("default",), ("profile", "missing")):
+            error = self.command(*command, code=3)
+            self.assertEqual(error.stderr, "offline error 3: Invalid Firefox profile registry\n")
+        missing = self.command("profile", self.profile / "missing", code=3)
+        self.assertIn("Cannot access profile directory", missing.stderr)
+        self.assertNotIn("registry", missing.stderr)
+        regular = self.profile / "not-directory"
+        regular.write_text("synthetic")
+        error = self.command("profile", regular, code=7)
+        self.assertIn("Cannot access profile directory", error.stderr)
+        self.assertNotIn("registry", error.stderr)
+        self.registry()
+        error = self.command("profile", "missing", code=3)
+        self.assertEqual(error.stderr,
+            "offline error 3: No matching Firefox profile; use --profile with the Root "
+            "Directory from Firefox about:profiles\n")
 
     def test_install_defaults_count_distinct_paths_not_profile_aliases(self):
         other = self.profile.parent / "other"
