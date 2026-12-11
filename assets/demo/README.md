@@ -60,3 +60,26 @@ GIF や PTY hash が毎回一致するという意味での bit-for-bit 再現�
 interactive generator 自体は Python 標準 library のみ。終了・捕捉可能な signal で自分の子 process を回収し、
 一時 fixture を削除する。録画には `--output /absolute/path/to/tui.gif` を使う。
 `--run` と `--output` は同時指定できない。
+
+## CLI 録画
+
+![合成 Firefox の tabs・urls・伏せ字 session 候補を実 CLI で表示](cli.gif)
+
+```sh
+./dev demo --nix -- --cli --binary build-dev/nix/normal/seshpeek --output assets/demo/cli.gif
+```
+
+`--cli` は `--output` 専用。省略時は従来の TUI、`--run` との併用は不可。
+新規作成した使い捨て HOME の `.mozilla/firefox/profiles.ini` に合成 profile の
+絶対パスだけを登録し、`seshpeek tabs`、`seshpeek urls`、
+`seshpeek session https://studio.test/projects --redact` を実行する。
+各 process の実 PTY bytes を描画し、コマンド表示とページ送りだけを脚本化している。
+HTTP・実 browser・実 profile・認証検証は使わない。全 command の正常終了、既知の
+tab / URL 一致、candidate の role / provenance / 伏せ字、dummy 値の不在を検査する。
+
+Linux/NixOS x86_64 の通常 CMake Release build（`seshpeek 0.5.3`）で収録。
+106 列 × 32 行、1096 × 708 pixels、5 frames、16.9 秒。
+[`cli.json`](cli.json) に録画時の source commit / dirty 差分 hash、実 binary / generator /
+font / 合成 payload / command 出力 / screen / GIF の hash、依存 version と表示時間を記録する。
+配布 binary との byte 同一性や timing を含む bit-for-bit 再現性は主張しない。
+profile は終了時に削除し、raw PTY log は保存しない。既存 TUI 5 件を含むデモ tests 10 件が成功。
