@@ -1,0 +1,38 @@
+name: exact-source-ci
+on:
+  push:
+    branches: [main, refactor/clean-main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a new release from the selected version tag
+        type: boolean
+        default: false
+      latest:
+        description: Mark the new release as latest
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: Captain0hamu/seshpeek/.github/workflows/verify-source.yml@e5b1c2c7ceac31f96e99bb72115a74e08d2bd09f
+    with:
+      source_repository: ${{ github.repository }}
+      source_sha: ${{ github.sha }}
+      verification_sha: e5b1c2c7ceac31f96e99bb72115a74e08d2bd09f
+      prepare_release: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
+    needs: verify
+    permissions:
+      contents: write
+    uses: Captain0hamu/seshpeek/.github/workflows/publish-assets.yml@e5b1c2c7ceac31f96e99bb72115a74e08d2bd09f
+    with:
+      source_repository: ${{ github.repository }}
+      source_sha: ${{ github.sha }}
+      verification_sha: e5b1c2c7ceac31f96e99bb72115a74e08d2bd09f
+      source_tag: ${{ github.ref_name }}
+      release_asset_name: ${{ needs.verify.outputs.release_asset_name }}
+      latest: ${{ inputs.latest }}
