@@ -121,7 +121,10 @@ json_t *bs_session_select(json_t **cookies, const bs_options *o, bs_error *e);
 /* Offline refs preserve formal IDs. Saved refs expire after 300 seconds.
  * Picker reads stdin, renders metadata on stderr, and returns an owned string:
  * a profile path for profiles, otherwise a formal tab ID. Callers must revalidate
- * the selected metadata before reading any secrets. */
+ * the selected metadata before reading any secrets.
+ * bs_ux_refs atomically replaces eligible records with shallow annotated copies
+ * only after optional cache persistence succeeds; existing record aliases stay
+ * unchanged. Any failure leaves the input array and its records unchanged. */
 bool bs_ux_refs(json_t *tabs, const char *profile, const bs_options *o, bool save, bs_error *e);
 char *bs_ux_resolve(const char *ref, json_t *tabs, const char *profile, const bs_options *o,
                     bs_error *e);

@@ -123,75 +123,96 @@ static bool save_cache(json_t *cache, bs_error *e)
     return ok;
 }
 
-static json_t *cache_entries(json_t *tabs, bool annotate, bs_error *e)
+/* Stage shallow object copies only where ref annotation is needed. Original
+ * records and borrowed strings stay alive and unchanged until the final commit. */
+static json_t *stage_refs(json_t *tabs, json_t **replacement, bs_error *e)
 {
     if (!json_is_array(tabs)) {
         bs_fail(e, BS_SOURCE, "Invalid tab metadata");
         return NULL;
     }
-    json_t *entries = json_array(), *tab;
-    if (!entries)
+    json_t *entries = json_array(), *staged = json_array(), *tab;
+    if (!entries || !staged)
         goto oom;
     size_t i;
     json_array_foreach(tabs, i, tab)
     {
         bs_tab_metadata view;
-        if (!bs_tab_decode(tab, &view, e)) {
-            json_decref(entries);
-            return NULL;
-        }
+        if (!bs_tab_decode(tab, &view, e))
+            goto fail;
         const char *ref = bs_tab_offline_ref(&view);
-        if (!ref)
+        if (!ref) {
+            if (json_array_append(staged, tab))
+                goto oom;
             continue;
+        }
         const char *context = view.context;
         if (!context) {
-            json_decref(entries);
             bs_fail(e, BS_SOURCE, "Offline tab has no context");
-            return NULL;
+            goto fail;
         }
         json_t *entry = json_pack("{s:s,s:s,s:s,s:s}", "ref", ref, "id", view.id,
                                   "context", context, "generation", view.generation);
-        if (!entry || json_array_append_new(entries, entry)) {
-            json_decref(entries);
+        if (!entry || json_array_append_new(entries, entry))
+            goto oom;
+        json_t *copy = json_copy(tab);
+        /* Jansson may return a partial shallow object on allocation failure. */
+        if (!copy || json_object_size(copy) != json_object_size(tab)) {
+            json_decref(copy);
             goto oom;
         }
-        if (annotate && json_object_set_new(tab, "ref", json_string(ref))) {
-            json_decref(entries);
+        if (json_object_set_new(copy, "ref", json_string(ref))) {
+            json_decref(copy);
             goto oom;
         }
+        if (json_array_append_new(staged, copy))
+            goto oom;
     }
+    *replacement = staged;
     return entries;
 oom:
     bs_fail(e, BS_IO, "Out of memory");
+fail:
+    json_decref(entries);
+    json_decref(staged);
     return NULL;
 }
 
 bool bs_ux_refs(json_t *tabs, const char *profile, const bs_options *o, bool save, bs_error *e)
 {
-    json_t *entries = cache_entries(tabs, true, e);
+    json_t *staged = NULL;
+    json_t *entries = stage_refs(tabs, &staged, e);
     if (!entries)
         return false;
-    if (!save) {
-        json_decref(entries);
-        return true;
-    }
+    bool ok = false;
+    if (!save)
+        goto commit;
     char identity[65];
     if (!profile_identity(profile, o, identity, e)) {
-        json_decref(entries);
-        return false;
+        goto done;
     }
     time_t now = time(NULL);
     json_t *cache = now == (time_t)-1 ? NULL
                                       : json_pack("{s:i,s:I,s:s,s:s?,s:O}", "version", 1, "created",
                                                   (json_int_t)now, "profile", identity, "context",
                                                   o ? o->context : NULL, "entries", entries);
-    json_decref(entries);
     if (!cache) {
         bs_fail(e, BS_IO, "Cannot construct tab ref cache");
-        return false;
+        goto done;
     }
-    bool ok = save_cache(cache, e);
+    ok = save_cache(cache, e);
     json_decref(cache);
+    if (!ok)
+        goto done;
+commit:
+    /* In-bounds replacement cannot allocate. Staging holds each new record
+     * alive, including unchanged aliases, until every replacement is complete. */
+    for (size_t i = 0; i < json_array_size(staged); ++i)
+        json_array_set(tabs, i, json_array_get(staged, i));
+    ok = true;
+done:
+    json_decref(entries);
+    json_decref(staged);
     return ok;
 }
 

@@ -44,6 +44,7 @@ typedef struct {
     const char *profile, *context;
     bs_tab_batch entries;
 } bs_tab_cache;
+/* On success result.index addresses cache->entries.items, not current. */
 bs_tab_selection bs_tab_cache_resolve(const bs_tab_cache *cache, const char *profile,
                                       const char *context, bool clock_available, int64_t now,
                                       const bs_tab_metadata *current, size_t count,
