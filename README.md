@@ -2,25 +2,28 @@
 
 ![seshpeek — purple terminal wordmark with an angular bracketed eye](assets/brand/logo.svg)
 
-[![CI](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml/badge.svg)](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml)
-[![Release: 0.4.0](https://img.shields.io/badge/release-0.4.0-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.4.0)
+[![CI](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml/badge.svg?branch=feature%2Flean-native)](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ブラウザーのタブ・Cookie・認証候補を調べる C17 製 CLI `seshpeek` / TUI `seshui`。
 
+**0.5.0 release candidate：`feature/lean-native`。** 本体は native ELF。Python・Firefox・geckodriver・shell wrapper を同梱しない。
+
 ## 📦 インストール
 
-### Linux x86_64 — バイナリー（Bash）
+### Nix — Linux x86_64 / aarch64
+
+要：[Nix](https://nixos.org/download/)（flakes 有効）。
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
-sh seshpeek-install.sh --prefix "$HOME/.local" --path auto --shell bash
-export PATH="$HOME/.local/bin:$PATH"
+git clone --branch feature/lean-native https://github.com/Captain0hamu/seshpeek.git
+cd seshpeek
+nix profile install .
 seshpeek --help
 seshui
 ```
 
-要：Linux 5.3+・curl・GNU 系ツール・flock・timeout。
+一時利用：`nix run .` / `nix run .#seshui`。
 
 ### Linux — ソースからビルド
 
@@ -53,7 +56,7 @@ sudo apk add git build-base cmake ninja-build pkgconf sqlite-dev lz4-dev \
 </details>
 
 ```bash
-git clone https://github.com/Captain0hamu/seshpeek.git
+git clone --branch feature/lean-native https://github.com/Captain0hamu/seshpeek.git
 cd seshpeek
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build && cmake --install build --prefix "$HOME/.local"
@@ -66,7 +69,7 @@ export PATH="$HOME/.local/bin:$PATH"; seshui
 
 ```bash
 brew install git cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
-git clone https://github.com/Captain0hamu/seshpeek.git && cd seshpeek
+git clone --branch feature/lean-native https://github.com/Captain0hamu/seshpeek.git && cd seshpeek
 export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:\
 $(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig"
 ```
@@ -79,28 +82,29 @@ export PATH="$HOME/.local/bin:$PATH"
 seshui
 ```
 
-### Nix — Linux x86_64 / aarch64
+### 単体配布用 static binary — Linux x86_64
 
-要：[Nix](https://nixos.org/download/)（flakes 有効）。
+上記で取得したリポジトリ内で実行。配布物の source・notices・relink 資料は別途必要。
 
 ```bash
-nix profile install github:Captain0hamu/seshpeek
-seshpeek --help
-seshui
+nix build .#portable --out-link result-portable
+./result-portable/bin/seshpeek --help
+./result-portable/bin/seshui --help
 ```
 
-#### 一時利用
+### 開発・検証用（利用者には不要）
 
 ```bash
-nix run github:Captain0hamu/seshpeek -- --help
-nix run github:Captain0hamu/seshpeek#seshui
+nix develop .#tests
+cmake -S . -B build-tests -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
 ```
 
-### アンインストール — バイナリー導入時
+### Firefox 同梱版（通常版の代わり）
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
-sh seshpeek-install.sh --prefix "$HOME/.local" --uninstall
+nix profile install .#with-firefox
 ```
 
 ## ⌨️ 使い方
@@ -108,11 +112,11 @@ sh seshpeek-install.sh --prefix "$HOME/.local" --uninstall
 ### CLI
 
 ```bash
-seshpeek tabs
+seshpeek profiles
+seshpeek profiles -b chrome
 seshpeek session --pick
 seshpeek cookies https://example.test/ --name sessionid
 seshpeek session https://example.test/ --json --redact
-seshpeek help session
 ```
 
 ### TUI
@@ -128,11 +132,26 @@ seshui --help
 | `hjkl` / 矢印、`Enter` | 移動・戻る・選択 |
 | `b` / `e`、`s` / `c` | メニュー、セッション候補 / Cookie |
 | `v`、`r` | 値の表示切替、更新 |
+| `u` | URL を入力・変更 |
 | `[` / `]`、`0`、`?` / `q` | 横スクロール、位置リセット、ヘルプ / 終了 |
+
+### プロファイルを指定する
+
+Firefox の `about:profiles` にあるルートディレクトリを指定。Chrome は `chrome://version` の Profile Path。
+
+```bash
+seshpeek profiles
+seshpeek tabs --profile '/path/to/Firefox/profile'
+seshui --profile '/path/to/Firefox/profile'
+```
+
+候補が一つなら自動選択。複数ある場合は `--profile ID` で指定。Chrome の保存済みタブは非対応で、URL を入力して抽出する。
 
 ### 専用ブラウザー — Linux
 
 要：Google Chrome・WebSocket 対応 libcurl。ID は出力値に置換。
+
+Firefox を専用起動する場合は、別途 Firefox と geckodriver を PATH に用意する。
 
 ```bash
 seshpeek browser launch chrome --temporary --json
