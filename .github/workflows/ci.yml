@@ -1,7 +1,7 @@
 name: exact-source-ci
 on:
   push:
-    branches: [main, refactor/clean-main]
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -17,22 +17,22 @@ permissions:
   contents: read
 jobs:
   verify:
-    uses: Captain0hamu/seshpeek/.github/workflows/verify-source.yml@78dba84051b49555a84f13427cf795ca4f4f3a3e
+    uses: Captain0hamu/seshpeek/.github/workflows/verify-source.yml@7136142ed2d2e5a746ef64057339e25b3f6b6505
     with:
       source_repository: ${{ github.repository }}
       source_sha: ${{ github.sha }}
-      verification_sha: 78dba84051b49555a84f13427cf795ca4f4f3a3e
+      verification_sha: 7136142ed2d2e5a746ef64057339e25b3f6b6505
       prepare_release: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
     needs: verify
     permissions:
       contents: write
-    uses: Captain0hamu/seshpeek/.github/workflows/publish-assets.yml@78dba84051b49555a84f13427cf795ca4f4f3a3e
+    uses: Captain0hamu/seshpeek/.github/workflows/publish-assets.yml@7136142ed2d2e5a746ef64057339e25b3f6b6505
     with:
       source_repository: ${{ github.repository }}
       source_sha: ${{ github.sha }}
-      verification_sha: 78dba84051b49555a84f13427cf795ca4f4f3a3e
+      verification_sha: 7136142ed2d2e5a746ef64057339e25b3f6b6505
       source_tag: ${{ github.ref_name }}
       release_asset_name: ${{ needs.verify.outputs.release_asset_name }}
       latest: ${{ inputs.latest }}
