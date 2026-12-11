@@ -807,11 +807,26 @@ int main(int argc, char **argv)
     }
     bool live = live_backend(&o);
     if (!strcmp(cmd, "profiles")) {
-        result = (!strcmp(o.browser, "firefox") && !live) ? bs_ff_profiles(&e)
-                                                          : managed_profiles(&o, &e);
+        if (!strcmp(o.browser, "chrome") && !live) {
+            result = bs_chrome_profiles(&e);
+            if (!result)
+                goto error;
+            cache_ids("profiles", result);
+            if (!strcmp(o.backend, "auto")) {
+                json_t *managed = managed_profiles(&o, &e);
+                if (!managed)
+                    goto error;
+                cache_ids("instances", managed);
+                json_array_extend(result, managed);
+                json_decref(managed);
+            }
+        } else {
+            result = !live ? bs_ff_profiles(&e) : managed_profiles(&o, &e);
+            if (result)
+                cache_ids(live ? "instances" : "profiles", result);
+        }
         if (!result)
             goto error;
-        cache_ids(live || !strcmp(o.browser, "chrome") ? "instances" : "profiles", result);
         if (!emit(result, &o, &e))
             goto error;
         goto done;
@@ -833,6 +848,12 @@ int main(int argc, char **argv)
         o.session = true;
     if (!live && !strcmp(o.browser, "chrome")) {
         if (!strcmp(cmd, "doctor")) {
+            if (o.profile) {
+                profile = bs_chrome_profile(o.profile, &e);
+                if (!profile)
+                    goto error;
+                o.profile = profile;
+            }
             result = bs_chrome_offline_doctor(&o, &e);
             if (!result)
                 goto error;
@@ -846,10 +867,10 @@ int main(int argc, char **argv)
                     "Chrome offline requires an explicit --url; saved tabs are unsupported");
             goto error;
         }
-        if (!o.profile) {
-            bs_fail(&e, BS_USAGE, "Chrome offline requires an explicit --profile directory");
+        profile = bs_chrome_profile(o.profile, &e);
+        if (!profile)
             goto error;
-        }
+        o.profile = profile;
         if (o.context && strcmp(o.context, "default")) {
             bs_fail(&e, BS_USAGE,
                     "Chrome offline context is the explicitly selected profile (default)");
