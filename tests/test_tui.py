@@ -454,6 +454,152 @@ class TUI(unittest.TestCase):
         t.send(b"q")
         t.finish(0)
 
+    def test_url_editor_validation_editing_arrows_cancel_and_scope(self):
+        t = self.start()
+        self.tabs(t)
+        t.send(b"u")
+        t.ready("Enter URL scope")
+        for invalid in (b"", b"not-a-url", b"file:///synthetic", b"https://user:pass@example.test/"):
+            t.send(b"\x15" + invalid + b"\r")
+            t.ready("Invalid URL")
+            self.assertEqual(self.backend_pids(t), [], "Invalid URL started extraction")
+        t.send(b"\x15https://example.test/app/qhb")
+        t.expect(lambda s: "URL> https://example.test/app/qhb" in s, "literal command characters")
+        t.send(b"\x1b[A\x1b[B\x1b[C\x1b[D\x1bOA\x1bOB\x1bOC\x1bOD\x1b[5~\x1b[6~\x0c")
+        # Resize provides an acknowledged redraw even when all arrow input is ignored.
+        t.resize(99, 180)
+        t.expect(lambda s: "URL> https://example.test/app/qhb" in s
+                 and "qhbkjlh" not in s, "arrows do not become URL characters")
+        t.send("界".encode())
+        t.expect(lambda s: "qhb界" in s, "UTF-8 URL input")
+        t.send(b"\x7f")
+        t.expect(lambda s: "qhb" in s and "界" not in s and "\\x" not in s,
+                 "Backspace deletes a UTF-8 unit")
+        t.send(b"\x15https://example.test/app/page\r")
+        t.ready("Explicit URL scope")
+        t.send(b"s")
+        t.ready("Result [REDACTED]")
+        self.assert_hidden(t)
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, "TEST-SESSION-ONLY")
+        t.send(b"u")
+        t.ready("Enter URL scope")
+        self.assert_hidden(t)
+        t.send(b"\x15https://other.test/edited\x1b")
+        t.ready("URL entry canceled")
+        t.expect(lambda s: "https://example.test/app/page" in s
+                 and "other.test/edited" not in s, "cancel preserves committed scope")
+        t.send(b"b")
+        t.ready("Choose a browser")
+        self.assert_hidden(t)
+        t.send(b"q")
+        t.finish(0)
+
+    def test_url_editor_bound_and_control_exit_restore_terminal(self):
+        for control, code in ((b"\x03", 130), (b"\x04", 0), (signal.SIGTERM, 143)):
+            with self.subTest(control=control):
+                t = self.start()
+                self.tabs(t)
+                t.send(b"u")
+                t.ready("Enter URL scope")
+                t.send(b"x" * 4097)
+                t.ready("URL input limit is 4096 bytes")
+                t.send(b"\x15https://example.test/\r")
+                t.ready("Explicit URL scope")
+                t.send(b"u")
+                t.ready("Enter URL scope")
+                t.resize(12, 35)
+                t.expect(lambda s: "Ctrl-C quit" in s, "URL editor narrow-terminal notice")
+                if isinstance(control, int):
+                    t.process.send_signal(control)
+                else:
+                    t.send(control)
+                t.finish(code)
+
+    @unittest.skipIf(os.uname().sysname == "Darwin", "Chrome offline is Linux-only")
+    def test_chrome_discovery_url_metadata_fifo_and_explicit_url(self):
+        root = Path(self.env["XDG_CONFIG_HOME"]) / "google-chrome"
+        profile = root / "Default"
+        profile.mkdir(parents=True)
+        (root / "Local State").write_text(json.dumps({"profile": {"info_cache": {
+            "Default": {"name": "Synthetic Chrome PTY"}}}}))
+        (profile / "Preferences").write_text(json.dumps({"profile": {"name": "Synthetic Chrome PTY"}}))
+        (profile / "Network").mkdir()
+        os.mkfifo(profile / "Network" / "Cookies", 0o600)
+        env = dict(self.env, PATH="/no-browser-or-http-executable")
+        t = self.start(explicit=False, env=env)
+        t.ready("Choose a browser")
+        t.send(b"j\r")
+        t.ready("Profiles / managed instances")
+        t.expect(lambda s: "Synthetic Chrome PTY" in s, "Chrome local profile discovery")
+        t.send(b"\r")
+        t.ready("Enter URL scope")
+        t.send(b"\x1b")
+        t.ready("URL entry canceled")
+        t.send(b"\r")
+        t.ready("Enter URL scope")
+        t.send(b"https://example.test/app/page\r")
+        t.ready("Explicit URL scope")
+        t.send(b"\r")
+        self.actions(t)
+        t.send(b"\r")
+        t.ready("Result [REDACTED]")
+        t.expect(lambda s: '"url"' in s and "Explicit URL scope" in s,
+                 "Chrome metadata with FIFO cookie store")
+        self.assert_hidden(t)
+        (profile / "Network" / "Cookies").unlink()
+        with sqlite3.connect(profile / "Network" / "Cookies") as db:
+            db.executescript("""
+                CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO meta VALUES('version','24');
+                CREATE TABLE cookies(name TEXT, value TEXT, host_key TEXT, path TEXT,
+                    expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER,
+                    has_expires INTEGER, is_persistent INTEGER, samesite INTEGER,
+                    top_frame_site_key TEXT, has_cross_site_ancestor INTEGER,
+                    encrypted_value BLOB);
+            """)
+            db.executemany("INSERT INTO cookies VALUES(?,?,?,?,0,1,1,0,0,1,'',0,X'')",
+                           [("sessionid", "TEST-SESSION-ONLY", "example.test", "/app"),
+                            ("sessionid", "TEST-OTHER-SITE", "other.test", "/")])
+        for key, field in ((b"s", '"sessions"'), (b"c", '"cookies"')):
+            t.send(key)
+            t.ready("Result [REDACTED]")
+            t.expect(lambda s: field in s, "Chrome scoped extraction without OS key")
+            self.assert_hidden(t)
+            t.send(b"v")
+            t.ready("Result [VALUES VISIBLE]")
+            self.scroll_to(t, "TEST-SESSION-ONLY")
+            t.send(b"e")
+            self.actions(t)
+            self.assert_hidden(t)
+        t.send(b"hh")
+        t.ready("Profiles / managed instances")
+        t.send(b"\r")
+        t.ready("Enter URL scope")
+        t.expect(lambda s: "URL> " in s and "https://example.test/app/page" not in s,
+                 "profile back discards typed URL")
+        t.send(b"\x04")
+        t.finish(0)
+        t = self.start("--browser", "chrome", "--profile", str(profile),
+                       "--backend", "offline", "--url", "https://example.test/app/page",
+                       explicit=False, env=env)
+        t.ready("Explicit URL scope")
+        t.send(b"\r\r")
+        t.ready("Result [REDACTED]")
+        t.send(b"u")
+        t.ready("Enter URL scope")
+        t.send(b"\x15https://other.test/edited\r")
+        t.ready("Explicit URL scope")
+        t.send(b"h")
+        t.ready("Profiles / managed instances")
+        t.send(b"\r")
+        t.ready("Explicit URL scope")
+        t.expect(lambda s: "https://example.test/app/page" in s
+                 and "other.test/edited" not in s, "profile back discards owned URL, not argv URL")
+        t.send(b"q")
+        t.finish(0)
+
     def test_browser_scope_item_flow_and_nested_back(self):
         self.install_discovery()
         t = self.start(explicit=False)

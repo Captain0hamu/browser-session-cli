@@ -13,6 +13,12 @@ static void key_event(bs_tui_input_event event, unsigned char key)
     assert(event.key == key);
 }
 
+static void cursor_event(bs_tui_input_event event, unsigned char key)
+{
+    assert(event.kind == BS_TUI_INPUT_CURSOR);
+    assert(event.key == key);
+}
+
 /* Moved from the wall-clock PTY test: each gap is 100 ms, the full sequence
  * exceeds 150 ms. Expire between fragments so missing deadline refresh fails. */
 static void split_arrows_use_inter_byte_not_whole_sequence_deadline(void)
@@ -26,8 +32,8 @@ static void split_arrows_use_inter_byte_not_whole_sequence_deadline(void)
             none(bs_tui_input_expire(&input, 0.1));
             none(bs_tui_input_byte(&input, prefixes[p], 0.1));
             none(bs_tui_input_expire(&input, 0.2));
-            key_event(bs_tui_input_byte(&input, (unsigned char)('A' + direction), 0.2),
-                      keys[direction]);
+            cursor_event(bs_tui_input_byte(&input, (unsigned char)('A' + direction), 0.2),
+                         keys[direction]);
             assert(!input.escape);
             none(bs_tui_input_expire(&input, 1.0));
         }
@@ -75,7 +81,7 @@ static void queued_fragments_precede_expiry(void)
     /* A delayed event loop drains queued bytes before asking for expiry. */
     none(bs_tui_input_byte(&input, '[', 0.16));
     none(bs_tui_input_expire(&input, 0.16));
-    key_event(bs_tui_input_byte(&input, 'B', 0.32), 'j');
+    cursor_event(bs_tui_input_byte(&input, 'B', 0.32), 'j');
     none(bs_tui_input_expire(&input, 0.32));
     /* In contrast, an idle timeout followed by new input is not an arrow. */
     none(bs_tui_input_byte(&input, 27, 1.0));
@@ -106,10 +112,10 @@ static void ordinary_invalid_reset_and_batch(void)
     const bs_tui_input_event expected[] = {{BS_TUI_INPUT_KEY, 'j'},
                                            {0},
                                            {0},
-                                           {BS_TUI_INPUT_KEY, 'k'},
+                                           {BS_TUI_INPUT_CURSOR, 'k'},
                                            {0},
                                            {0},
-                                           {BS_TUI_INPUT_KEY, 'l'},
+                                           {BS_TUI_INPUT_CURSOR, 'l'},
                                            {0},
                                            {0},
                                            {0},
@@ -118,7 +124,7 @@ static void ordinary_invalid_reset_and_batch(void)
     for (unsigned i = 0; i < sizeof bytes; ++i) {
         bs_tui_input_event event = bs_tui_input_byte(&input, bytes[i], 2.0);
         assert(event.kind == expected[i].kind);
-        if (event.kind == BS_TUI_INPUT_KEY)
+        if (event.kind == BS_TUI_INPUT_KEY || event.kind == BS_TUI_INPUT_CURSOR)
             assert(event.key == expected[i].key);
     }
     assert(!input.escape);

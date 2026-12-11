@@ -39,6 +39,10 @@ typedef struct {
     bs_options options;
     char executable[PATH_MAX];
     char *profile, *instance, *browser, *result;
+    char *typed_url; /* Owned editor scope; options.url may instead borrow initial_url. */
+    const char *initial_url;
+    char url_input[4097];
+    bs_tui_screen url_return;
     const char *backend;
     json_t *profiles, *tabs, *browsers, *actions;
     size_t tab_selected;
@@ -118,6 +122,24 @@ static void clear_result(tui_state *state)
     state->last_result = REQUEST_NONE;
 }
 
+static void clear_typed_url(tui_state *state)
+{
+    wipe_free(&state->typed_url);
+    state->options.url = state->initial_url;
+    OPENSSL_cleanse(state->url_input, sizeof state->url_input);
+}
+
+static void url_menu(tui_state *state)
+{
+    clear_result(state);
+    state->url_return = state->tabs ? BS_TUI_TABS : BS_TUI_PROFILES;
+    snprintf(state->url_input, sizeof state->url_input, "%s",
+             state->options.url ? state->options.url : "");
+    state->view.screen = BS_TUI_URL;
+    state->view.help = false;
+    set_status(state, "Enter an HTTP/HTTPS URL scope. No browser or HTTP request is started.");
+}
+
 static void job_dispose(tui_job *job)
 {
     if (job->output >= 0)
@@ -174,6 +196,7 @@ static json_t *screen_records(tui_state *state)
 static void browser_menu(tui_state *state)
 {
     clear_result(state);
+    clear_typed_url(state);
     free(state->profile);
     free(state->instance);
     free(state->browser);
@@ -487,7 +510,10 @@ static void load_tabs(tui_state *state)
         else
             set_status(state, "Explicit URL scope. s session | c cookies (redacted).");
         json_decref(scope);
-    } else
+    } else if (state->browser && !strcmp(state->browser, "chrome") && state->profile &&
+               (!state->backend || strcmp(state->backend, "live")))
+        url_menu(state);
+    else
         (void)begin_job(state, REQUEST_TABS, true);
     state->dirty = true;
 }
@@ -590,8 +616,65 @@ static void navigate(tui_state *state, int direction, bool page)
     state->dirty = true;
 }
 
+static void url_key(tui_state *state, unsigned char value)
+{
+    size_t length = strlen(state->url_input);
+    if (value == 3 || value == 4) {
+        state->quit = true;
+        state->quit_code = value == 3 ? 130 : 0;
+    } else if (value == 27) {
+        OPENSSL_cleanse(state->url_input, sizeof state->url_input);
+        state->view.screen = state->url_return;
+        if (state->url_return == BS_TUI_PROFILES) {
+            clear_typed_url(state);
+            state->backend = state->options.backend;
+            if (!state->profiles)
+                (void)begin_job(state, REQUEST_PROFILES, true);
+        }
+        set_status(state, "URL entry canceled. Extracted values discarded.");
+    } else if (value == '\r' || value == '\n') {
+        bs_url parts = {0};
+        bs_error error = {0};
+        if (!bs_url_parse(state->url_input, &parts, &error)) {
+            set_status(state, "Invalid URL. Enter an HTTP/HTTPS URL scope.");
+        } else {
+            char *url = strdup(state->url_input);
+            if (!url)
+                set_status(state, "Cannot allocate URL scope.");
+            else {
+                wipe_free(&state->typed_url);
+                state->typed_url = url;
+                state->options.url = url;
+                OPENSSL_cleanse(state->url_input, sizeof state->url_input);
+                load_tabs(state);
+            }
+        }
+        bs_url_free(&parts);
+    } else if (value == 21) {
+        OPENSSL_cleanse(state->url_input, sizeof state->url_input);
+    } else if (value == 127 || value == 8) {
+        if (length) {
+            size_t start = length - 1;
+            while (start && ((unsigned char)state->url_input[start] & 0xc0) == 0x80)
+                --start;
+            OPENSSL_cleanse(state->url_input + start, length - start);
+        }
+    } else if (value >= 32 && value != 127) {
+        if (length < sizeof state->url_input - 1) {
+            state->url_input[length] = (char)value;
+            state->url_input[length + 1] = 0;
+        } else
+            set_status(state, "URL input limit is 4096 bytes. Backspace or Ctrl-U edits.");
+    }
+    state->dirty = true;
+}
+
 static void key(tui_state *state, unsigned char value)
 {
+    if (state->view.screen == BS_TUI_URL) {
+        url_key(state, value);
+        return;
+    }
     if (value == 'q' || value == 3 || value == 4) {
         state->quit = true;
         state->quit_code = value == 3 ? 130 : 0;
@@ -627,6 +710,10 @@ static void key(tui_state *state, unsigned char value)
             state->view.selected = state->tab_selected;
             state->view.first = 0;
         } else if (state->view.screen == BS_TUI_TABS) {
+            clear_typed_url(state);
+            json_decref(state->tabs);
+            state->tabs = NULL;
+            state->backend = state->options.backend;
             state->view.screen = BS_TUI_PROFILES;
             state->view.selected = state->view.first = 0;
             (void)begin_job(state, REQUEST_PROFILES, true);
@@ -639,6 +726,10 @@ static void key(tui_state *state, unsigned char value)
         navigate(state, value == 'j' ? 1 : -1, false);
     } else if (value == 'l' || value == '\r' || value == '\n') {
         select_record(state);
+    } else if (value == 'u' && (state->profile || state->instance) &&
+               (state->view.screen == BS_TUI_TABS || state->view.screen == BS_TUI_ACTIONS ||
+                state->view.screen == BS_TUI_RESULT)) {
+        url_menu(state);
     } else if (value == 'r') {
         clear_result(state);
         if (state->view.screen == BS_TUI_BROWSERS)
@@ -704,6 +795,10 @@ static void input_event(tui_state *state, bs_tui_input_event event)
 {
     if (event.kind == BS_TUI_INPUT_KEY)
         key(state, event.key);
+    else if (state->view.screen == BS_TUI_URL)
+        return;
+    else if (event.kind == BS_TUI_INPUT_CURSOR)
+        key(state, event.key);
     else if ((event.kind == BS_TUI_INPUT_PAGE_UP || event.kind == BS_TUI_INPUT_PAGE_DOWN) &&
              !state->view.busy && !state->view.help)
         navigate(state, event.kind == BS_TUI_INPUT_PAGE_UP ? -1 : 1, true);
@@ -738,6 +833,7 @@ static void draw(tui_state *state)
         : state->profile                        ? state->profile
                                                 : state->instance;
     state->view.status = state->status;
+    state->view.url_input = state->url_input;
     bs_tui_render(stdout, &state->view);
     fflush(stdout);
     state->dirty = false;
@@ -767,6 +863,7 @@ int bs_tui_run(const bs_options *options, bs_error *error)
         return BS_UNSUPPORTED;
     }
     tui_state state = {.options = *options,
+                       .initial_url = options->url,
                        .backend = options->backend,
                        .job = {.pid = -1, .output = -1, .diagnostic = -1},
                        .view = {.screen = BS_TUI_BROWSERS, .redacted = true},
@@ -777,7 +874,7 @@ int bs_tui_run(const bs_options *options, bs_error *error)
 #ifdef __APPLE__
                                "Not implemented on Darwin");
 #else
-                               "Existing managed sessions; offline needs --profile and --url");
+                               "Saved local profiles / managed sessions; explicit URL scope");
 #endif
     state.actions =
         json_pack("[{s:s,s:s,s:s},{s:s,s:s,s:s},{s:s,s:s,s:s}]", "id", "metadata", "name",
@@ -916,6 +1013,7 @@ restore_signals:
     close(notification[1]);
 no_terminal:
     clear_result(&state);
+    clear_typed_url(&state);
     json_decref(state.profiles);
     json_decref(state.tabs);
     json_decref(state.browsers);
