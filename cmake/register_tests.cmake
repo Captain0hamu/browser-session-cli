@@ -18,6 +18,7 @@ foreach(source IN LISTS BSESS_PLATFORM_SOURCES)
 endforeach()
 add_executable(test-session-model "${_bs_verification}/tests/test_session_model.c"
   "${_bs_source}/src/session.c" "${_bs_source}/src/session_json.c"
+  "${_bs_source}/src/cookie.c" "${_bs_source}/src/cookie_json.c"
   "${_bs_source}/src/util.c" ${_bs_session_platform_sources})
 bs_verification_harness(test-session-model)
 target_include_directories(test-session-model PRIVATE "${CMAKE_BINARY_DIR}/generated")
@@ -30,6 +31,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=strdup)
 endif()
 add_test(NAME session-model COMMAND test-session-model)
+
+add_executable(test-cookie-model "${_bs_verification}/tests/test_cookie_model.c"
+  "${_bs_source}/src/cookie.c" "${_bs_source}/src/cookie_json.c"
+  "${_bs_source}/src/session.c" "${_bs_source}/src/session_json.c"
+  "${_bs_source}/src/util.c" ${_bs_session_platform_sources})
+bs_verification_harness(test-cookie-model)
+target_include_directories(test-cookie-model PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_compile_definitions(test-cookie-model PRIVATE ${BSESS_PLATFORM_DEFINE})
+target_compile_options(test-cookie-model PRIVATE -UNDEBUG)
+target_link_libraries(test-cookie-model PRIVATE PkgConfig::DEPS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(test-cookie-model PRIVATE BS_COOKIE_WRAP_ALLOCATIONS)
+  target_link_options(test-cookie-model PRIVATE
+    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=strdup)
+endif()
+add_test(NAME cookie-model COMMAND test-cookie-model)
 
 add_executable(test-tui-input "${_bs_verification}/tests/test_tui_input.c" "${_bs_source}/src/tui_input.c")
 bs_verification_harness(test-tui-input)

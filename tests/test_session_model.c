@@ -55,11 +55,11 @@ static void core_tests(void)
     bs_session_rules rules = {.frameworks = frameworks, .framework_count = 2,
                                .generic = generic, .generic_count = 2};
     bs_session_cookie input[] = {
-        {.name = "token", .domain = "a", .path = "/", .chunk_base = ""},
-        {.name = "token.2", .domain = "a", .path = "/", .chunk_base = ""},
-        {.name = "__hOsT-sid", .domain = "a", .path = "/", .chunk_base = ""},
-        {.name = "unknown", .domain = "a", .path = "/", .chunk_base = ""},
-        {.name = "token", .domain = "a", .path = "/else", .chunk_base = ""}
+        {.metadata = {.name = "token", .domain = "a", .path = "/"}, .chunk_base = ""},
+        {.metadata = {.name = "token.2", .domain = "a", .path = "/"}, .chunk_base = ""},
+        {.metadata = {.name = "__hOsT-sid", .domain = "a", .path = "/"}, .chunk_base = ""},
+        {.metadata = {.name = "unknown", .domain = "a", .path = "/"}, .chunk_base = ""},
+        {.metadata = {.name = "token", .domain = "a", .path = "/else"}, .chunk_base = ""}
     };
     bs_session_model model;
     assert(bs_session_classify(&rules, input, 5, false, &model));
