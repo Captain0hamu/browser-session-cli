@@ -283,7 +283,7 @@ jobs:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - name: Build external-tools portable derivation
         run: |
-          nix build ./verification#portable --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file --out-link "$RUNNER_TEMP/result-portable"
+          nix build "git+file://$PWD/verification?rev=$VERIFICATION_SHA#portable" --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file --out-link "$RUNNER_TEMP/result-portable"
       - name: Inspect ELF, export recorded inputs and verify relinking
         run: |
           name=$(python3 -c 'import json; print(json.load(open("source/release.json"))["name"])')

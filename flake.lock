@@ -1,5 +1,26 @@
 {
   "nodes": {
+    "application": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796996273,
+        "narHash": "sha256-jIQXsbCf5S+UtdliGsPNBBLZW06Wav5Pm6Nnq3KMEBE=",
+        "owner": "Captain0hamu",
+        "repo": "seshpeek",
+        "rev": "5e8a0b5fad37184a765ecd613c3bac8202ad9ae1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Captain0hamu",
+        "repo": "seshpeek",
+        "rev": "5e8a0b5fad37184a765ecd613c3bac8202ad9ae1",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1795911899,
@@ -18,6 +39,7 @@
     },
     "root": {
       "inputs": {
+        "application": "application",
         "nixpkgs": "nixpkgs"
       }
     }
