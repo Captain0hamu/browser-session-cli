@@ -1,38 +1,40 @@
-name: exact-source-ci
+name: diagnostic-arm-alpine-installer
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish a new release from the selected version tag
-        type: boolean
-        default: false
-      latest:
-        description: Mark the new release as latest
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
-  verify:
-    uses: Captain0hamu/seshpeek/.github/workflows/verify-source.yml@a96240f39fe7550d28c753549b25e97a62fbdff6
-    with:
-      source_repository: ${{ github.repository }}
-      source_sha: ${{ github.sha }}
-      verification_sha: a96240f39fe7550d28c753549b25e97a62fbdff6
-      prepare_release: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
-  publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
-    needs: verify
-    permissions:
-      contents: write
-    uses: Captain0hamu/seshpeek/.github/workflows/publish-assets.yml@a96240f39fe7550d28c753549b25e97a62fbdff6
-    with:
-      source_repository: ${{ github.repository }}
-      source_sha: ${{ github.sha }}
-      verification_sha: a96240f39fe7550d28c753549b25e97a62fbdff6
-      source_tag: ${{ github.ref_name }}
-      release_asset_name: ${{ needs.verify.outputs.release_asset_name }}
-      latest: ${{ inputs.latest }}
+  diagnose:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      SESHPEEK_SOURCE_DIR: ${{ github.workspace }}/source
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6f89005edabbeaf0d3a9e0687c7b703e8e8fe4e0
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b697ba7183e4a47fb3756ec197fd7f2dd7560cb8
+          path: verification
+          persist-credentials: false
+      - name: Record exact diagnostic inputs, not release acceptance
+        run: |
+          test "$(git -C source rev-parse HEAD)" = 6f89005edabbeaf0d3a9e0687c7b703e8e8fe4e0
+          test "$(git -C verification rev-parse HEAD)" = b697ba7183e4a47fb3756ec197fd7f2dd7560cb8
+          test -z "$(git -C source status --porcelain)"
+          test -z "$(git -C verification status --porcelain)"
+          printf 'source=6f89005edabbeaf0d3a9e0687c7b703e8e8fe4e0\nverification=b697ba7183e4a47fb3756ec197fd7f2dd7560cb8\n'
+      - name: Instrumented native ARM Alpine gate, unchanged 600s installer limit
+        env:
+          TMPDIR: ${{ runner.temp }}/installer-diagnostic
+        run: sh verification/tools/test-distros.sh alpine
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: installer-arm-alpine-diagnostic
+          path: ${{ runner.temp }}/installer-diagnostic/distro-*/logs/
+          if-no-files-found: warn
