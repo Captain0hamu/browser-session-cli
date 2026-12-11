@@ -5,8 +5,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from project_context import source_root
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = source_root(required=("cmake/generate_completion.cmake",))
 
 
 class CompletionBuild(unittest.TestCase):

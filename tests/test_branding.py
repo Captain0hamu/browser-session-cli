@@ -8,9 +8,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from project_context import source_root
 
 BINARY = Path(sys.argv.pop(1)).resolve()
-RELEASE = json.loads((Path(__file__).resolve().parents[1] / "release.json").read_text())
+ROOT = source_root(required=("cmake/sync_brand.cmake", "cmake/brand.h.in"))
+RELEASE = json.loads((ROOT / "release.json").read_text())
 _argv = sys.argv[:]
 sys.argv = [sys.argv[0], str(BINARY)]
 import test_cli as fixtures
@@ -111,7 +113,7 @@ class Branding(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_build_metadata_rejects_unsafe_or_unverified_values(self):
-        root = Path(__file__).resolve().parents[1]
+        root = ROOT
         project = self.root / "manifest-project"
         (project / "cmake").mkdir(parents=True)
         (project / "include").mkdir()

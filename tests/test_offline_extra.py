@@ -12,9 +12,11 @@ import subprocess
 import tempfile
 import time
 import unittest
+from project_context import source_root
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = source_root(required=("include/bsess.h", "src/offline.c", "src/util.c",
+                            "src/platform_posix.c", "src/platform_linux.c"))
 DRIVER = r"""
 #include "bsess.h"
 #include <stdlib.h>
