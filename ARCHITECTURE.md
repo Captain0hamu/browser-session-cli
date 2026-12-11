@@ -88,7 +88,30 @@ browser / profile を変えた後の options に持ち越しません。
 不明な context はこの exec 境界をまたいで固定せず、子 CLI の初回取得が binding の起点になります。
 従って TUI 表示から取得完了までの完全な snapshot 保証は主張しません。
 明示 URL の表示用 record は実 tab binding ではなく、generation や context の証拠を捏造しません。
-profile 探索・TUI worker の lifetime・元の表示用 JSON は、この段階では移行対象外です。
+profile 探索・元の表示用 JSON は、この段階では移行対象外です。
+
+## TUI backend job の所有境界
+
+`src/tui_job.c` / `include/bsess_tui_job.h` は JSON 非依存の具体的な子 CLI capture です。
+`init/start/tick/cancel/reset` だけを持ち、request kind・navigation・metadata 検証・argv の
+組立と context binding は `src/tui.c` に残します。terminal signal notification pipe も UI の責務です。
+
+job は自分が fork した未回収の direct child と二つの pipe、長さ付き capture を所有します。
+初期化済み storage を copy せず、他の caller が子を wait/reap しないことが前提です。
+未 reset の job への start は既存 child / capture を変更せず拒否し、start の途中失敗は fd を閉じます。
+DONE は exit status を回収し両 pipe が EOF になったことだけを表します。
+exit code の成功、JSON / metadata の妥当性、server 認証成立とは区別します。
+
+stdout は4 MiBを超えると失敗、stderr は16 KiBまで保存して残りも drain します。
+一回の tick は各 pipe を最大64 KiB読み、CLI timeout に1秒を加えた期限を維持します。
+cancel / reset は未回収の所有子だけへ TERM、最大200ms後に KILL / reap を行い、
+capture を `strlen` でなく記録した byte 長で消去します。回収済み PID や process group は signal しません。
+成功 capture は UI が検証・表示用 copy を作るまで保持し、その後 reset します。
+
+共通の application source list は root `CMakeLists.txt` に `src/tui_job.c` を追加します。
+外部検証の直接 C harness は `tests/test_tui_job.c` と source の `src/tui_job.c`、
+source の `include/`、platform feature define、OpenSSL を必要とします。
+macOS の通常 build は同じ application list、offline 専用 manual driver は TUI を link しません。
 
 ## 開発と配布を分ける
 

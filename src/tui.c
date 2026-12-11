@@ -1,6 +1,7 @@
 #include "bsess_platform.h"
 #include "bsess_tui.h"
 #include "bsess_tui_input.h"
+#include "bsess_tui_job.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -15,8 +16,6 @@
 #include <termios.h>
 #include <unistd.h>
 
-#define TUI_DATA_LIMIT (4u * 1024u * 1024u)
-#define TUI_ERROR_LIMIT (16u * 1024u)
 #define TUI_TEXT_LIMIT (8u * 1024u * 1024u)
 
 typedef enum {
@@ -26,15 +25,6 @@ typedef enum {
     REQUEST_SESSION,
     REQUEST_COOKIES
 } request;
-typedef struct {
-    pid_t pid;
-    int output, diagnostic, status;
-    char *data, *errors;
-    size_t data_size, error_size;
-    bool exited;
-    double deadline;
-    request kind;
-} tui_job;
 typedef struct {
     bs_options options;
     char executable[PATH_MAX];
@@ -47,8 +37,8 @@ typedef struct {
     json_t *profiles, *tabs, *browsers, *actions;
     size_t tab_selected;
     bs_tui_view view;
-    tui_job job;
-    request last_result;
+    bs_tui_job job;
+    request pending_request, last_result;
     char status[512];
     int quit_code;
     bs_tui_input input;
@@ -140,42 +130,10 @@ static void url_menu(tui_state *state)
     set_status(state, "Enter an HTTP/HTTPS URL scope. No browser or HTTP request is started.");
 }
 
-static void job_dispose(tui_job *job)
-{
-    if (job->output >= 0)
-        close(job->output);
-    if (job->diagnostic >= 0)
-        close(job->diagnostic);
-    wipe_free(&job->data);
-    wipe_free(&job->errors);
-    *job = (tui_job){.pid = -1, .output = -1, .diagnostic = -1};
-}
-
 static void cancel_job(tui_state *state)
 {
-    tui_job *job = &state->job;
-    if (job->pid > 0) {
-        /* This is our unreaped direct child, never a PID loaded from metadata. */
-        kill(job->pid, SIGTERM);
-        double deadline = bs_now() + 0.2;
-        while (bs_now() < deadline) {
-            pid_t result = waitpid(job->pid, NULL, WNOHANG);
-            if (result == job->pid || (result < 0 && errno == ECHILD)) {
-                job->pid = -1;
-                break;
-            }
-            if (result < 0 && errno != EINTR)
-                break;
-            (void)poll(NULL, 0, 10);
-        }
-        if (job->pid > 0) {
-            kill(job->pid, SIGKILL);
-            while (waitpid(job->pid, NULL, 0) < 0 && errno == EINTR) {
-            }
-            job->pid = -1;
-        }
-    }
-    job_dispose(job);
+    bs_tui_job_reset(&state->job);
+    state->pending_request = REQUEST_NONE;
     state->view.busy = false;
 }
 
@@ -301,94 +259,18 @@ static bool begin_job(tui_state *state, request kind, bool redacted)
     arguments[count] = NULL;
 #undef OPTION
 #undef ARG
-    int output[2], diagnostic[2];
-    if (!pipe_open(output)) {
-        set_status(state, "Cannot create backend output pipe.");
+    const char *message;
+    if (!bs_tui_job_start(&state->job, state->executable, arguments, state->options.timeout_ms,
+                         &message)) {
+        set_status(state, message);
         return false;
     }
-    if (!pipe_open(diagnostic)) {
-        close(output[0]);
-        close(output[1]);
-        set_status(state, "Cannot create backend diagnostic pipe.");
-        return false;
-    }
-    pid_t child = fork();
-    if (child == 0) {
-        struct sigaction action = {.sa_handler = SIG_DFL};
-        sigemptyset(&action.sa_mask);
-        const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGWINCH, SIGPIPE};
-        for (size_t i = 0; i < sizeof signals / sizeof signals[0]; ++i)
-            sigaction(signals[i], &action, NULL);
-        close(output[0]);
-        close(diagnostic[0]);
-        int input = open("/dev/null", O_RDONLY);
-        if (input < 0 || dup2(input, STDIN_FILENO) < 0 || dup2(output[1], STDOUT_FILENO) < 0 ||
-            dup2(diagnostic[1], STDERR_FILENO) < 0)
-            _exit(126);
-        if (input > STDERR_FILENO)
-            close(input);
-        close(output[1]);
-        close(diagnostic[1]);
-        execv(state->executable, arguments);
-        static const char failure[] =
-            "Cannot execute the CLI backend; restart after installation changes.\n";
-        ssize_t ignored = write(STDERR_FILENO, failure, sizeof failure - 1);
-        (void)ignored;
-        _exit(127);
-    }
-    close(output[1]);
-    close(diagnostic[1]);
-    if (child < 0) {
-        close(output[0]);
-        close(diagnostic[0]);
-        set_status(state, "Cannot start the CLI backend.");
-        return false;
-    }
-    state->job = (tui_job){.pid = child,
-                           .output = output[0],
-                           .diagnostic = diagnostic[0],
-                           .kind = kind,
-                           .deadline = bs_now() + (double)state->options.timeout_ms / 1000.0 + 1.0};
+    state->pending_request = kind;
     state->view.busy = true;
     state->view.redacted = redacted;
     set_status(state, kind == REQUEST_PROFILES || kind == REQUEST_TABS
                           ? "Loading metadata. h/Esc cancels."
                           : "Reading the selected scope. h/Esc cancels.");
-    return true;
-}
-
-static bool read_pipe(int *descriptor, char **text, size_t *used, size_t maximum, bool strict)
-{
-    size_t budget = 65536;
-    while (*descriptor >= 0 && budget) {
-        char buffer[8192];
-        ssize_t size = read(*descriptor, buffer, budget < sizeof buffer ? budget : sizeof buffer);
-        if (size < 0) {
-            if (errno == EINTR)
-                continue;
-            return errno == EAGAIN || errno == EWOULDBLOCK;
-        }
-        if (!size) {
-            close(*descriptor);
-            *descriptor = -1;
-            return true;
-        }
-        size_t length = (size_t)size;
-        budget -= length;
-        if (strict && length > maximum - *used)
-            return false;
-        if (length > maximum - *used)
-            length = maximum - *used;
-        if (length) {
-            char *grown = realloc(*text, *used + length + 1);
-            if (!grown)
-                return false;
-            *text = grown;
-            memcpy(*text + *used, buffer, length);
-            *used += length;
-            (*text)[*used] = 0;
-        }
-    }
     return true;
 }
 
@@ -410,7 +292,8 @@ static bool show_result(tui_state *state, json_t *data)
 
 static void finish_job(tui_state *state)
 {
-    tui_job *job = &state->job;
+    bs_tui_job *job = &state->job;
+    request kind = state->pending_request;
     if (!WIFEXITED(job->status) || WEXITSTATUS(job->status)) {
         if (job->errors && *job->errors)
             set_status(state, job->errors);
@@ -424,14 +307,14 @@ static void finish_job(tui_state *state)
         set_status(state, "The CLI backend returned invalid JSON.");
         return;
     }
-    if (job->kind == REQUEST_PROFILES || job->kind == REQUEST_TABS) {
+    if (kind == REQUEST_PROFILES || kind == REQUEST_TABS) {
         bool valid = json_is_array(data);
         size_t index;
         json_t *item;
         bs_tab_batch tabs = {0};
         bs_error error = {0};
         size_t initial = 0;
-        if (job->kind == REQUEST_TABS) {
+        if (kind == REQUEST_TABS) {
             valid = bs_tab_batch_decode(data, &tabs, &error);
             if (valid && state->options.tab) {
                 bs_tab_selection found = bs_tab_select(
@@ -451,18 +334,18 @@ static void finish_job(tui_state *state)
         if (!valid) {
             set_status(state, "The CLI backend returned invalid metadata.");
         } else {
-            json_t **destination = job->kind == REQUEST_PROFILES ? &state->profiles : &state->tabs;
+            json_t **destination = kind == REQUEST_PROFILES ? &state->profiles : &state->tabs;
             json_decref(*destination);
             *destination = json_incref(data);
-            state->view.screen = job->kind == REQUEST_PROFILES ? BS_TUI_PROFILES : BS_TUI_TABS;
+            state->view.screen = kind == REQUEST_PROFILES ? BS_TUI_PROFILES : BS_TUI_TABS;
             state->view.selected = state->view.first = 0;
-            if (job->kind == REQUEST_TABS)
+            if (kind == REQUEST_TABS)
                 state->view.selected = initial;
-            if (job->kind == REQUEST_TABS)
+            if (kind == REQUEST_TABS)
                 state->tab_selected = state->view.selected;
             set_status(
                 state,
-                job->kind == REQUEST_PROFILES
+                kind == REQUEST_PROFILES
                     ? "Choose a profile or existing managed instance."
                     : "Metadata ready. l extraction items | s session | c cookies (redacted).");
         }
@@ -470,7 +353,7 @@ static void finish_job(tui_state *state)
                json_integer_value(json_object_get(data, "schema_version")) != 1) {
         set_status(state, "The CLI backend result schema is unsupported.");
     } else if (show_result(state, data)) {
-        state->last_result = job->kind;
+        state->last_result = kind;
         set_status(state, state->view.redacted
                               ? "Redacted result. v explicitly reveals values; h discards."
                               : "VALUES VISIBLE. v redacts again; h discards this result.");
@@ -480,36 +363,25 @@ static void finish_job(tui_state *state)
 
 static void update_job(tui_state *state)
 {
-    tui_job *job = &state->job;
     if (!state->view.busy)
         return;
-    if (!read_pipe(&job->output, &job->data, &job->data_size, TUI_DATA_LIMIT, true) ||
-        !read_pipe(&job->diagnostic, &job->errors, &job->error_size, TUI_ERROR_LIMIT, false)) {
+    bs_tui_job_outcome outcome = bs_tui_job_tick(&state->job);
+    if (outcome == BS_TUI_JOB_CAPTURE_FAILED) {
         cancel_job(state);
         clear_result(state);
         set_status(state,
                    "Backend capture failed or exceeded 4 MiB; narrow the scope or use the CLI.");
         return;
     }
-    if (job->pid > 0) {
-        pid_t result = waitpid(job->pid, &job->status, WNOHANG);
-        if (result == job->pid) {
-            job->pid = -1;
-            job->exited = true;
-        } else if (result < 0 && errno != EINTR) {
-            job->pid = -1;
-            cancel_job(state);
-            clear_result(state);
-            set_status(state, "Cannot reap the CLI backend.");
-            return;
-        }
-    }
-    if (job->exited && job->output < 0 && job->diagnostic < 0) {
+    if (outcome == BS_TUI_JOB_REAP_FAILED) {
+        cancel_job(state);
+        clear_result(state);
+        set_status(state, "Cannot reap the CLI backend.");
+    } else if (outcome == BS_TUI_JOB_DONE) {
         finish_job(state);
-        job_dispose(job);
-        state->view.busy = false;
+        cancel_job(state);
         state->dirty = true;
-    } else if (bs_now() >= job->deadline) {
+    } else if (outcome == BS_TUI_JOB_TIMEOUT) {
         cancel_job(state);
         clear_result(state);
         set_status(state, "Backend deadline exceeded; refresh metadata and retry.");
@@ -889,9 +761,9 @@ int bs_tui_run(const bs_options *options, bs_error *error)
     tui_state state = {.options = *options,
                        .initial_url = options->url,
                        .backend = options->backend,
-                       .job = {.pid = -1, .output = -1, .diagnostic = -1},
                        .view = {.screen = BS_TUI_BROWSERS, .redacted = true},
                        .dirty = true};
+    bs_tui_job_init(&state.job);
     state.browsers = json_pack("[{s:s,s:s,s:s},{s:s,s:s,s:s}]", "id", "firefox", "name", "Firefox",
                                "description", "Saved profiles / managed sessions", "id", "chrome",
                                "name", "Google Chrome", "description",
