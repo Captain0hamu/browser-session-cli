@@ -49,7 +49,7 @@ endif()
 add_test(NAME cookie-model COMMAND test-cookie-model)
 
 add_executable(test-tab-model "${_bs_verification}/tests/test_tab_model.c"
-  "${_bs_source}/src/tab.c" "${_bs_source}/src/tab_json.c"
+  "${_bs_source}/src/tab.c" "${_bs_source}/src/tab_json.c" "${_bs_source}/src/ux.c"
   "${_bs_source}/src/util.c" ${_bs_session_platform_sources})
 bs_verification_harness(test-tab-model)
 target_compile_definitions(test-tab-model PRIVATE ${BSESS_PLATFORM_DEFINE})

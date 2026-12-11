@@ -13,6 +13,13 @@ void *__wrap_calloc(size_t count, size_t size)
 }
 #endif
 
+static json_malloc_t original_json_malloc;
+static size_t json_allocations, json_fail_at;
+static void *fault_json_malloc(size_t size)
+{
+    return ++json_allocations == json_fail_at ? NULL : original_json_malloc(size);
+}
+
 static void selection(void)
 {
     bs_tab_metadata tabs[] = {
@@ -227,11 +234,123 @@ static void boundaries(void)
     json_decref(wire);
 }
 
+static json_t *ref_fixture(void)
+{
+    return parse("[{\"id\":\"g:1:1\",\"url\":\"https://example.test/?q=1#f\","
+                 "\"generation\":\"g\",\"context\":\"\",\"ref\":\"old\","
+                 "\"unknown\":{\"nested\":[null,false,3]}},"
+                 "{\"id\":\"g:1:2\",\"generation\":\"g\",\"context\":\"1\",\"unknown\":null},"
+                 "{\"id\":\"opaque\",\"generation\":\"g\",\"ref\":\"untouched\"}]");
+}
+
+static void assert_unchanged(json_t *tabs, json_t *aliases, const char *before)
+{
+    char *after = json_dumps(tabs, JSON_COMPACT);
+    assert(after && !strcmp(before, after));
+    free(after);
+    for (size_t i = 0; i < json_array_size(tabs); ++i)
+        assert(json_array_get(tabs, i) == json_array_get(aliases, i));
+}
+
+static void ref_transactions(void)
+{
+    json_free_t original_json_free;
+    json_get_alloc_funcs(&original_json_malloc, &original_json_free);
+    bs_error error = {0};
+    json_t *expected = ref_fixture();
+    json_t *aliases = json_copy(expected);
+    assert(aliases);
+    char *before = json_dumps(expected, JSON_COMPACT);
+    assert(before);
+    json_allocations = 0;
+    json_fail_at = SIZE_MAX;
+    json_set_alloc_funcs(fault_json_malloc, original_json_free);
+    bool ok = bs_ux_refs(expected, NULL, NULL, false, &error);
+    json_set_alloc_funcs(original_json_malloc, original_json_free);
+    assert(ok);
+    size_t allocations = json_allocations;
+    assert(allocations > 0);
+    for (size_t i = 0; i < 2; ++i) {
+        json_t *old = json_array_get(aliases, i), *annotated = json_array_get(expected, i);
+        assert(old != annotated);
+        assert(json_object_get(old, "unknown") == json_object_get(annotated, "unknown"));
+    }
+    assert(json_array_get(aliases, 2) == json_array_get(expected, 2));
+    char *unchanged_aliases = json_dumps(aliases, JSON_COMPACT);
+    assert(unchanged_aliases && !strcmp(before, unchanged_aliases));
+    free(unchanged_aliases);
+    assert(!strcmp(bs_str(json_array_get(expected, 0), "ref"), "1:1"));
+    assert(!strcmp(bs_str(json_array_get(expected, 1), "ref"), "1:2"));
+    /* Prove key order and all non-ref fields survive, not just equality. */
+    json_t *old_first = json_array_get(aliases, 0);
+    json_t *new_first = json_array_get(expected, 0);
+    const char *key;
+    json_t *value;
+    void *new_key = json_object_iter(new_first);
+    json_object_foreach(old_first, key, value) {
+        assert(new_key && !strcmp(key, json_object_iter_key(new_key)));
+        if (strcmp(key, "ref"))
+            assert(value == json_object_iter_value(new_key));
+        new_key = json_object_iter_next(new_first, new_key);
+    }
+    assert(!new_key);
+    json_decref(aliases);
+    free(before);
+
+    for (size_t position = 1; position <= allocations; ++position) {
+        json_t *tabs = ref_fixture();
+        aliases = json_copy(tabs);
+        before = json_dumps(tabs, JSON_COMPACT);
+        assert(aliases && before);
+        error = (bs_error){0};
+        json_allocations = 0;
+        json_fail_at = position;
+        json_set_alloc_funcs(fault_json_malloc, original_json_free);
+        ok = bs_ux_refs(tabs, NULL, NULL, false, &error);
+        json_set_alloc_funcs(original_json_malloc, original_json_free);
+        if (ok || error.code != BS_IO)
+            fprintf(stderr, "Unexpected allocation result at %zu/%zu: ok=%d code=%d\n",
+                    position, allocations, ok, error.code);
+        assert(!ok && error.code == BS_IO);
+        assert_unchanged(tabs, aliases, before);
+        json_decref(aliases);
+        json_decref(tabs);
+        free(before);
+    }
+    printf("Tab ref annotation: %zu allocation failure positions preserve input\n", allocations);
+
+    json_t *tabs = ref_fixture();
+    aliases = json_copy(tabs);
+    before = json_dumps(tabs, JSON_COMPACT);
+    assert(aliases && before);
+    error = (bs_error){0};
+    assert(!bs_ux_refs(tabs, "/dev/null", NULL, true, &error));
+    assert(error.code == BS_SOURCE);
+    assert_unchanged(tabs, aliases, before);
+    /* Force the secure cache boundary to refuse I/O without touching files. */
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    char *saved_runtime = runtime ? strdup(runtime) : NULL;
+    assert(!runtime || saved_runtime);
+    assert(!setenv("XDG_RUNTIME_DIR", "/dev/null", 1));
+    error = (bs_error){0};
+    assert(!bs_ux_refs(tabs, ".", NULL, true, &error));
+    assert(error.code == BS_PERMISSION);
+    assert_unchanged(tabs, aliases, before);
+    assert(!(saved_runtime ? setenv("XDG_RUNTIME_DIR", saved_runtime, 1)
+                            : unsetenv("XDG_RUNTIME_DIR")));
+    free(saved_runtime);
+    free(before);
+    json_decref(aliases);
+    json_decref(tabs);
+    json_decref(expected);
+}
+
 int main(void)
 {
     selection();
     aliases();
     cache_policy();
     boundaries();
+    ref_transactions();
     return 0;
 }
