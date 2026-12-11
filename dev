@@ -1,0 +1,90 @@
+#!/bin/sh
+# Local development only; release verification uses the external strict runner.
+set -eu
+die() { echo "dev: $*" >&2; exit 1; }
+usage() {
+    cat <<'EOF'
+Usage: ./dev test [--nix] [--sanitize] [--verification PATH] [--test REGEX]
+       ./dev demo [--nix] [--verification PATH] [-- DEMO_ARGUMENTS...]
+Dirty working trees are allowed. Results are local development checks, not release evidence.
+Without --verification, fetch the exact verification.json pin into .cache/verification.
+--nix uses the verification #tests shell; the default uses host dependencies.
+EOF
+}
+script=$0
+while [ -L "$script" ]; do
+    base=$(CDPATH= cd -P -- "$(dirname -- "$script")" && pwd)
+    link=$(readlink "$script")
+    case $link in /*) script=$link ;; *) script=$base/$link ;; esac
+done
+source=$(CDPATH= cd -P -- "$(dirname -- "$script")" && pwd)
+mode=${1:-help}
+[ "$#" -eq 0 ] || shift
+case $mode in help|-h|--help) usage; exit 0 ;; test|demo) ;; *) usage >&2; exit 2 ;; esac
+verification= sanitize=OFF selector= use_nix=no
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --verification) [ "$#" -ge 2 ] || die '--verification requires a path'; verification=$2; [ -n "$verification" ] || die 'empty verification path'; shift 2 ;;
+        --sanitize) sanitize=ON; shift ;;
+        --test) [ "$#" -ge 2 ] || die '--test requires a CTest regex'; selector=$2; [ -n "$selector" ] || die 'empty test selector'; shift 2 ;;
+        --nix) use_nix=yes; shift ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; break ;;
+        *) [ "$mode" = demo ] && break; die "unknown option: $1" ;;
+    esac
+done
+[ "$mode" = demo ] || [ "$#" -eq 0 ] || die 'unexpected test arguments (use --test REGEX)'
+if [ -z "$verification" ]; then
+    command -v cmake >/dev/null 2>&1 || die 'cmake is required to read verification.json'
+    command -v git >/dev/null 2>&1 || die 'git is required to fetch verification tools'
+    [ ! -L "$source/.cache" ] || die '.cache must not be a symlink'
+    mkdir -p "$source/.cache"
+    lock=$source/.cache/verification-bootstrap.lock
+    mkdir "$lock" 2>/dev/null || die "bootstrap locked: $lock (remove only if no other ./dev is running)"
+    trap 'rm -f "$lock/read-pin.cmake" "$lock/pin"; rmdir "$lock"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    cat > "$lock/read-pin.cmake" <<'EOF'
+file(READ "$ENV{DEV_SOURCE}/verification.json" manifest)
+string(JSON schema GET "${manifest}" schema_version)
+string(JSON protocol GET "${manifest}" protocol)
+string(JSON pin GET "${manifest}" verification_commit)
+string(LENGTH "${pin}" length)
+if(NOT schema STREQUAL "1" OR NOT protocol STREQUAL "1" OR NOT length EQUAL 40 OR NOT pin MATCHES "^[0-9a-f]+$")
+  message(FATAL_ERROR "Expected verification protocol 1 and an exact lowercase 40-character commit")
+endif()
+file(WRITE "$ENV{DEV_PIN_FILE}" "${pin}")
+EOF
+    DEV_SOURCE=$source DEV_PIN_FILE=$lock/pin cmake -P "$lock/read-pin.cmake"
+    pin=$(cat "$lock/pin")
+    verification=$source/.cache/verification
+    [ ! -L "$verification" ] || die 'cached verification must not be a symlink; use --verification PATH'
+    if [ ! -e "$verification" ]; then
+        # No branch tip is checked out. Only the manifest commit is fetched below.
+        git init -q "$verification"
+        git -C "$verification" remote add origin https://github.com/Captain0hamu/seshpeek.git
+    fi
+    actual_root=$(git -C "$verification" rev-parse --show-toplevel) || die 'invalid verification cache'
+    [ "$actual_root" = "$verification" ] || die 'verification cache is not its own Git root'
+    head=$(git -C "$verification" rev-parse --verify HEAD 2>/dev/null || :)
+    if [ "$head" != "$pin" ]; then
+        [ -z "$(git -C "$verification" status --porcelain --untracked-files=all)" ] || die 'cached verification has edits; use --verification .cache/verification explicitly'
+        if [ -n "$head" ] && git -C "$verification" symbolic-ref -q HEAD >/dev/null; then
+            die 'cached verification is on a contributor branch; use --verification .cache/verification explicitly'
+        fi
+        git -C "$verification" cat-file -e "$pin^{commit}" 2>/dev/null || git -C "$verification" fetch --no-tags --depth=1 origin "$pin"
+        git -C "$verification" checkout --detach "$pin"
+    fi
+    rm -f "$lock/read-pin.cmake" "$lock/pin"
+    rmdir "$lock"
+    trap - EXIT INT TERM
+fi
+[ -d "$verification" ] || die "verification directory not found: $verification"
+verification=$(CDPATH= cd -P -- "$verification" && pwd)
+[ -f "$verification/interface.json" ] && [ -f "$verification/tools/develop.sh" ] || die 'verification tools lack tools/develop.sh; update the development-tools pin or use --verification PATH'
+echo 'dev: UNVERIFIED local development run; dirty trees allowed; no release provenance.' >&2
+if [ "$use_nix" = yes ]; then
+    command -v nix >/dev/null 2>&1 || die '--nix requires Nix with flakes enabled'
+    exec nix develop "path:$verification#tests" -c sh "$verification/tools/develop.sh" --source "$source" --mode "$mode" --sanitize "$sanitize" --test "$selector" -- "$@"
+fi
+exec sh "$verification/tools/develop.sh" --source "$source" --mode "$mode" --sanitize "$sanitize" --test "$selector" -- "$@"
