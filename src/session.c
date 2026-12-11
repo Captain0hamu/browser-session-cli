@@ -37,19 +37,19 @@ static bool classify(const bs_session_rules *rules, const bs_session_cookie *coo
     }
     for (size_t i = 0; i < rules->framework_count; i++) {
         const bs_session_framework *rule = &rules->frameworks[i];
-        bool auth = names_have(&rule->names, cookie->name, false);
+        bool auth = names_have(&rule->names, cookie->metadata.name, false);
         if (!auth && rule->chunked) {
-            const char *dot = strrchr(cookie->name, '.');
+            const char *dot = strrchr(cookie->metadata.name, '.');
             bool digits = dot && dot[1] && strlen(dot + 1) <= 8;
             if (digits)
                 for (const char *p = dot + 1; *p; p++)
                     if (!isdigit((unsigned char)*p))
                         digits = false;
             if (digits) {
-                size_t length = (size_t)(dot - cookie->name);
+                size_t length = (size_t)(dot - cookie->metadata.name);
                 for (size_t j = 0; j < rule->names.count; j++) {
                     const char *base = rule->names.items[j];
-                    if (strlen(base) != length || strncmp(base, cookie->name, length))
+                    if (strlen(base) != length || strncmp(base, cookie->metadata.name, length))
                         continue;
                     char *copy = copy_string(base);
                     if (!copy)
@@ -63,7 +63,7 @@ static bool classify(const bs_session_rules *rules, const bs_session_cookie *coo
                 }
             }
         }
-        bool csrf = names_have(&rule->csrf_names, cookie->name, false);
+        bool csrf = names_have(&rule->csrf_names, cookie->metadata.name, false);
         if (auth || csrf) {
             result->role = auth ? BS_ROLE_SESSION : BS_ROLE_CSRF;
             result->evidence = BS_EVIDENCE_FRAMEWORK;
@@ -72,7 +72,7 @@ static bool classify(const bs_session_rules *rules, const bs_session_cookie *coo
     }
     if (result->hint_count)
         return true;
-    const char *normal = cookie->name;
+    const char *normal = cookie->metadata.name;
     if (!strncasecmp(normal, "__Host-", 7))
         normal += 7;
     else if (!strncasecmp(normal, "__Secure-", 9))
@@ -151,7 +151,7 @@ bool bs_session_classify(const bs_session_rules *rules, const bs_session_cookie 
                 continue;
             for (size_t j = 0; j < i; j++)
                 if (model.cookies[j].group == g &&
-                    !strcmp(cookies[i].name, cookies[j].name))
+                    !strcmp(cookies[i].metadata.name, cookies[j].metadata.name))
                     duplicate = true;
         }
         if (duplicate && !warn(&model.groups[g], BS_WARNING_DUPLICATE))
@@ -165,13 +165,14 @@ bool bs_session_classify(const bs_session_rules *rules, const bs_session_cookie 
                 bool previous = a->chunk_index == 0, base_present = false;
                 for (size_t j = 0; j < count; j++) {
                     const bs_session_classification *other = &model.cookies[j];
-                    if (other->group != g || strcmp(cookies[i].domain, cookies[j].domain) ||
-                        strcmp(cookies[i].path, cookies[j].path))
+                    if (other->group != g ||
+                        strcmp(cookies[i].metadata.domain, cookies[j].metadata.domain) ||
+                        strcmp(cookies[i].metadata.path, cookies[j].metadata.path))
                         continue;
                     if (!strcmp(a->chunk_base, other->chunk_base) && other->has_chunk &&
                         a->chunk_index != INT64_MIN && other->chunk_index == a->chunk_index - 1)
                         previous = true;
-                    if (!strcmp(a->chunk_base, cookies[j].name))
+                    if (!strcmp(a->chunk_base, cookies[j].metadata.name))
                         base_present = true;
                 }
                 if ((!previous || base_present) && !warn(&model.groups[g], BS_WARNING_CHUNK))

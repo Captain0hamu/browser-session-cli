@@ -1099,7 +1099,9 @@ json_t *bs_live_cookies(const bs_options *o, const char *url, json_t **source, b
         }
         json_t *cookie =
             normalize_cookie(c, chrome, context, json_object_get(result, "partitionKey"));
-        if (bs_cookie_matches_parts(cookie, o, &parsed))
+        bs_cookie_metadata view = bs_cookie_decode(cookie);
+        bs_cookie_query query = {&parsed, o->context, NULL};
+        if (bs_cookie_applies(&view, &query, (double)time(NULL)))
             json_array_append(out, cookie);
         json_decref(cookie);
     }

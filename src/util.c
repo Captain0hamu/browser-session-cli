@@ -94,50 +94,6 @@ void bs_url_free(bs_url *p)
     free(p->path);
     memset(p, 0, sizeof *p);
 }
-bool bs_cookie_matches_parts(json_t *c, const bs_options *o, const bs_url *p)
-{
-    const char *domain = bs_str(c, "domain"), *path = bs_str(c, "path");
-    bool dot = *domain == '.';
-    if (dot)
-        domain++;
-    size_t hl = strlen(p->host), dl = strlen(domain), pl = strlen(path);
-    bool domain_ok =
-        !strcasecmp(domain, p->host) ||
-        (dot && hl > dl && p->host[hl - dl - 1] == '.' && !strcasecmp(p->host + hl - dl, domain));
-    json_t *host_only = json_object_get(c, "host_only");
-    if (json_is_false(host_only) && !dot && hl > dl && p->host[hl - dl - 1] == '.' &&
-        !strcasecmp(p->host + hl - dl, domain))
-        domain_ok = true;
-    bool path_ok = !*path || !strcmp(path, p->path) ||
-                   (!strncmp(path, p->path, pl) && (path[pl - 1] == '/' || p->path[pl] == '/'));
-    bool secure_ok = !json_is_true(json_object_get(c, "secure")) || !strcmp(p->scheme, "https");
-    json_t *expiry = json_object_get(c, "expires");
-    bool lifetime_ok = json_is_true(json_object_get(c, "session_only")) ||
-                       !json_is_number(expiry) || json_number_value(expiry) > (double)time(NULL);
-    json_t *context = json_object_get(c, "context");
-    bool context_ok =
-        !o->context || !json_is_string(context) || !strcmp(o->context, bs_str(c, "context"));
-    if (!context_ok && isdigit((unsigned char)*o->context) &&
-        isdigit((unsigned char)*bs_str(c, "context"))) {
-        char *aend, *bend;
-        errno = 0;
-        unsigned long long a = strtoull(o->context, &aend, 10),
-                           b = strtoull(bs_str(c, "context"), &bend, 10);
-        if (!errno && !*aend && !*bend && a == b)
-            context_ok = true;
-    }
-    return domain_ok && path_ok && secure_ok && lifetime_ok && context_ok;
-}
-bool bs_cookie_matches(json_t *c, const bs_options *o, const char *url)
-{
-    bs_url p;
-    bs_error ignored = {0};
-    if (!bs_url_parse(url, &p, &ignored))
-        return false;
-    bool matched = bs_cookie_matches_parts(c, o, &p);
-    bs_url_free(&p);
-    return matched;
-}
 json_t *bs_read_json(const char *path, bs_error *e)
 {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);

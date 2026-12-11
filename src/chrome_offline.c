@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 /* Format evidence: Chrome 158.0.8127.88, upstream revision below. */
@@ -480,7 +481,9 @@ static json_t *read_scoped(sqlite3 *db, void *opaque, bs_error *e)
         json_object_set_new(c, "context", json_string("default"));
         json_object_set_new(c, "origin_attributes", json_null());
         json_object_set_new(c, "applicability", json_string("unknown"));
-        if (!bs_cookie_matches_parts(c, q->options, &url)) {
+        bs_cookie_metadata view = bs_cookie_decode(c);
+        bs_cookie_query query = {&url, q->options->context, NULL};
+        if (!bs_cookie_applies(&view, &query, (double)time(NULL))) {
             json_decref(c);
             continue;
         }

@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "bsess_cookie.h"
 
 typedef enum {
     BS_ROLE_UNCLASSIFIED, BS_ROLE_SESSION, BS_ROLE_CSRF, BS_ROLE_ACCESS_TOKEN,
@@ -28,9 +29,11 @@ typedef struct {
 
 /* Borrowed views. Scope IDs are adapter-interned by structural equality:
  * 0 = JSON null, SIZE_MAX = missing (never equal, including to missing).
- * Other IDs are meaningful only within one input. No JSON enters the core. */
+ * Other IDs are meaningful only within one decode batch, not context strings.
+ * No JSON enters the core. */
 typedef struct {
-    const char *name, *domain, *path, *chunk_base;
+    bs_cookie_metadata metadata;
+    const char *chunk_base;
     size_t scope[3];
     bool has_chunk;
     int64_t chunk_index;
@@ -55,8 +58,9 @@ typedef struct {
     size_t group_count;
 } bs_session_model;
 
-/* Pure core. Rules must satisfy the adapter's schema; every cookie view string
- * must be non-NULL (unknown strings use ""). Clear a live output before reuse.
+/* Pure core. Rules must satisfy the adapter's schema; cookie metadata name,
+ * domain, path and chunk_base must be non-NULL (unknown strings use "").
+ * Metadata context may be NULL. Clear a live output before reuse.
  * Inputs are borrowed and never modified. On allocation failure,
  * returns false with a zeroed output. Clear functions accept partial/zero state.
  * Models own all arrays/strings; hint indices refer to the caller's rules. */

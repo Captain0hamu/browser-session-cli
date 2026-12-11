@@ -140,9 +140,7 @@ static void cookies_decode(json_t *cookies, bs_session_cookie *out)
     json_t *record;
     json_array_foreach(cookies, i, record) {
         bs_session_cookie *c = &out[i];
-        c->name = bs_str(record, "name");
-        c->domain = bs_str(record, "domain");
-        c->path = bs_str(record, "path");
+        c->metadata = bs_cookie_decode(record);
         c->chunk_base = bs_str(record, "chunk_base");
         json_t *index = json_object_get(record, "chunk_index");
         c->has_chunk = json_is_integer(index);
@@ -228,7 +226,7 @@ fail:
     return NULL;
 }
 
-json_t *bs_session_bundles(json_t *cookies, const bs_options *o, bs_error *e)
+static json_t *session_stage(json_t *cookies, json_t **selection, const bs_options *o, bs_error *e)
 {
     if (!json_is_array(cookies)) {
         bs_fail(e, BS_SOURCE, "Invalid session cookie records: expected an array of objects");
@@ -244,7 +242,7 @@ json_t *bs_session_bundles(json_t *cookies, const bs_options *o, bs_error *e)
     bs_session_rules rules = {0};
     bs_session_model model = {0};
     bs_session_cookie *views = NULL;
-    json_t *records = NULL, *bundles = NULL;
+    json_t *records = NULL, *bundles = NULL, *selected = NULL;
     if (!rules_load(o, &rules, e))
         goto done;
     size_t count = json_array_size(cookies);
@@ -273,16 +271,43 @@ json_t *bs_session_bundles(json_t *cookies, const bs_options *o, bs_error *e)
     bundles = bundles_encode(records, &model);
     if (!bundles)
         goto oom;
+    if (selection) {
+        selected = json_array();
+        if (!selected)
+            goto oom;
+        for (size_t i = 0; i < count; i++)
+            if ((!o->fetch || model.cookies[i].role != BS_ROLE_UNCLASSIFIED) &&
+                json_array_append(selected, json_array_get(records, i)))
+                goto oom;
+        /* No borrowed view is consulted after replacing the original records. */
+        json_decref(*selection);
+        *selection = selected;
+        selected = NULL;
+        goto done;
+    }
     /* In-bounds array replacement only adjusts references; it cannot allocate. */
     for (size_t i = 0; i < count; i++)
         json_array_set(cookies, i, json_array_get(records, i));
     goto done;
 oom:
+    json_decref(bundles);
+    bundles = NULL;
     bs_fail(e, BS_IO, "Out of memory");
 done:
+    json_decref(selected);
     json_decref(records);
     free(views);
     bs_session_model_clear(&model);
     bs_session_rules_clear(&rules);
     return bundles;
+}
+
+json_t *bs_session_bundles(json_t *cookies, const bs_options *o, bs_error *e)
+{
+    return session_stage(cookies, NULL, o, e);
+}
+
+json_t *bs_session_select(json_t **cookies, const bs_options *o, bs_error *e)
+{
+    return session_stage(*cookies, cookies, o, e);
 }

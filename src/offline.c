@@ -17,6 +17,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 /* Offline readers never modify a profile or infer server authentication. */
@@ -1339,13 +1340,13 @@ static json_t *query_cookies(sqlite3 *db, const bs_options *o, const char *url, 
             out = NULL;
             goto done;
         }
-        const char *context = json_string_value(json_object_get(cookie, "context"));
+        bs_cookie_metadata view = bs_cookie_decode(cookie);
+        const char *context = view.context;
         bool selected = !context || strtoull(context, NULL, 10) == strtoull(wanted, NULL, 10);
         /* Unknown optional metadata remains unknown, never a fabricated false. */
-        bs_options scope = *o;
         /* Container comparison above is numeric, not an accidental string alias. */
-        scope.context = NULL;
-        if (selected && bs_cookie_matches_parts(cookie, &scope, &parts)) {
+        bs_cookie_query query = {&parts, NULL, NULL};
+        if (selected && bs_cookie_applies(&view, &query, (double)time(NULL))) {
             if (json_array_append_new(out, cookie)) {
                 bs_fail(e, BS_IO, "Out of memory");
                 json_decref(out);

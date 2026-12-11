@@ -1021,23 +1021,18 @@ int main(int argc, char **argv)
     bs_url scope_url;
     if (!bs_url_parse(o.url, &scope_url, &e))
         goto error;
-    for (size_t i = json_array_size(cookies); i > 0; i--)
-        if (!bs_cookie_matches_parts(json_array_get(cookies, i - 1), &o, &scope_url))
-            json_array_remove(cookies, i - 1);
+    bs_cookie_query query = {&scope_url, o.context, o.name};
+    json_t *selected = bs_cookie_select(cookies, &query, (double)time(NULL), &e);
     bs_url_free(&scope_url);
-    if (o.name)
-        for (size_t i = json_array_size(cookies); i > 0; i--)
-            if (strcmp(bs_str(json_array_get(cookies, i - 1), "name"), o.name))
-                json_array_remove(cookies, i - 1);
+    if (!selected)
+        goto error;
+    json_decref(cookies);
+    cookies = selected;
     stage = bs_now();
-    bundles = (o.fetch || o.session) ? bs_session_bundles(cookies, &o, &e) : json_array();
+    bundles = (o.fetch || o.session) ? bs_session_select(&cookies, &o, &e) : json_array();
     if (!bundles)
         goto error;
     classify_ms = (bs_now() - stage) * 1000;
-    if (o.fetch)
-        for (size_t i = json_array_size(cookies); i > 0; i--)
-            if (!strcmp(bs_str(json_array_get(cookies, i - 1), "role"), "unclassified"))
-                json_array_remove(cookies, i - 1);
     struct rusage usage;
     getrusage(RUSAGE_SELF, &usage);
     result = json_pack("{s:i,s:s,s:s,s:s,s:s,s:s,s:s,s:s,s:O,s:s,s:i,s:O,s:[]}", "schema_version",
