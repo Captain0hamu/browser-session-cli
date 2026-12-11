@@ -95,12 +95,14 @@ jobs:
           repository: ${{ inputs.source_repository }}
           ref: ${{ inputs.source_sha }}
           path: source
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Captain0hamu/seshpeek
           ref: ${{ inputs.verification_sha }}
           path: verification
+          fetch-depth: 0
           persist-credentials: false
       - name: Record clean exact inputs
         run: |
