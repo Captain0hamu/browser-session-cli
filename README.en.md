@@ -13,7 +13,6 @@ Its built-in TUI, `seshui`, takes you from browser → profile → tab → sessi
 
 ![Real seshui interaction with synthetic data only](assets/demo/tui.gif)
 
-The demo uses only `.test` domains and dummy cookies—not a real browser profile or credentials.
 Values are hidden by default in the TUI. Press `?` for controls.
 
 After cloning, try it without a real profile (Nix):
@@ -38,21 +37,9 @@ seshpeek cookies https://example.test/ --name sessionid
 seshpeek session https://example.test/ --json --redact
 ```
 
-## Design, not promises
-
-- **Native C17:** no Python runtime or external picker required by the CLI / TUI.
-- **Candidates are not authentication:** extraction does not prove server acceptance.
-- **Scope stays intact:** equal names do not collapse distinct cookies; unknown metadata stays unknown.
-- **Typed session logic:** explicit domain state and ownership, with JSON handled at the boundary.
-- **A short development path:** `./dev test` handles local testing; immutable SHA pairing belongs to CI / releases.
-
-`fetch` extracts data. It does not send authenticated HTTP requests, refresh tokens, or collect DOM / browser storage.
-Offline inspection sees persisted disk records, not necessarily private, memory-only, or unflushed state.
-See [Architecture](ARCHITECTURE.md) for the typed / JSON migration boundary.
-
 ## Install
 
-### Linux x86_64 — latest published release
+### Linux x86_64
 
 ```bash
 curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
