@@ -48,6 +48,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 add_test(NAME cookie-model COMMAND test-cookie-model)
 
+add_executable(test-tab-model "${_bs_verification}/tests/test_tab_model.c"
+  "${_bs_source}/src/tab.c" "${_bs_source}/src/tab_json.c"
+  "${_bs_source}/src/util.c" ${_bs_session_platform_sources})
+bs_verification_harness(test-tab-model)
+target_compile_definitions(test-tab-model PRIVATE ${BSESS_PLATFORM_DEFINE})
+target_compile_options(test-tab-model PRIVATE -UNDEBUG)
+target_link_libraries(test-tab-model PRIVATE PkgConfig::DEPS)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(test-tab-model PRIVATE BS_TAB_WRAP_ALLOCATIONS)
+  target_link_options(test-tab-model PRIVATE -Wl,--wrap=calloc)
+endif()
+add_test(NAME tab-model COMMAND test-tab-model)
+
 add_executable(test-tui-input "${_bs_verification}/tests/test_tui_input.c" "${_bs_source}/src/tui_input.c")
 bs_verification_harness(test-tui-input)
 target_compile_options(test-tui-input PRIVATE -UNDEBUG)
