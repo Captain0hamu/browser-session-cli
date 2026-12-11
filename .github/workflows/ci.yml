@@ -25,14 +25,14 @@ jobs:
           echo "TMPDIR=$work" >> "$GITHUB_ENV"
       - name: Release tests
         run: |
-          nix develop -c bash -euo pipefail -c '
+          nix develop .#tests -c bash -euo pipefail -c '
             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
             cmake --build build
             ctest --test-dir build --output-on-failure
           '
       - name: Sanitizer tests
         run: |
-          nix develop -c bash -euo pipefail -c '
+          nix develop .#tests -c bash -euo pipefail -c '
             cmake -S . -B build-asan -G Ninja -DBSESS_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
             cmake --build build-asan
             ctest --test-dir build-asan --output-on-failure
@@ -46,6 +46,8 @@ jobs:
           python3 tools/audit-source.py
       - name: Pinned native package
         run: nix build
+      - name: Native runtime closure and ELF gate
+        run: nix build .#checks.x86_64-linux.lean-runtime --no-link
       - name: Clean owned native temporary directory
         if: always()
         run: |
@@ -94,9 +96,9 @@ jobs:
           python3 tests/test_cli.py "$RUNNER_TEMP/relocated/$name"
       - name: Export actual link inputs, complete sources, recipes, notices, and LGPL relink materials
         run: |
-          nix develop -c python3 tools/export-portable.py result-portable "$RUNNER_TEMP/materials"
+          nix develop .#tests -c python3 tools/export-portable.py result-portable "$RUNNER_TEMP/materials"
           name=$(python3 -c 'import json; print(json.load(open("release.json"))["name"])')
-          nix develop -c sh "$RUNNER_TEMP/materials/verify-relink.sh" "$name"
+          nix develop .#tests -c sh "$RUNNER_TEMP/materials/verify-relink.sh" "$name"
       - name: Assemble unsigned release assets and source checksums
         shell: bash
         run: |
