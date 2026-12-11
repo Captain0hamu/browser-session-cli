@@ -214,10 +214,48 @@ class UX(unittest.TestCase):
         self.assertEqual(report["count"], 2)
         self.assertEqual({c["path"] for c in report["cookies"]}, {"/", "/app"})
         self.assertTrue(all(c["name"] == "sessionid" for c in report["cookies"]))
-        for name in ("session", "Sessionid", "missing"):
+        unfiltered = json.loads(self.command("cookies", URL, "--json").stdout)
+        self.assertEqual(report["cookies"], [c for c in unfiltered["cookies"]
+                                             if c["name"] == "sessionid"])
+        for name in ("", "session", "Sessionid", "SESSIONID", "missing"):
             empty = json.loads(self.command("cookies", URL, "--name", name, "--json").stdout)
             self.assertEqual(empty["count"], 0)
             self.assertEqual(empty["cookies"], [])
+
+    def test_exact_name_json_ndjson_and_redaction_keep_metadata_and_order(self):
+        self.db.execute("INSERT INTO moz_cookies VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (".example.test", "/app", "sessionid", "TEST-DUPLICATE",
+                         4102444800, 1, 0, "^userContextId=0&partitionKey=opaque", 2, 0))
+        self.db.commit()
+        reports = {}
+        for redact in (False, True):
+            for format in ("json", "ndjson"):
+                args = ["--name", "sessionid", "--format", format]
+                if redact:
+                    args.append("--redact")
+                text = self.command("cookies", URL, *args).stdout
+                self.assertNotIn("\x1b", text)
+                report = json.loads(text)
+                self.assertEqual(report["count"], 2)
+                reports[redact, format] = report
+                if redact:
+                    for secret in (*SECRETS, "TEST-DUPLICATE", str(self.profile)):
+                        self.assertNotIn(secret, text)
+        for redact in (False, True):
+            for report in (reports[redact, "json"], reports[redact, "ndjson"]):
+                report.pop("timings_ms", None)
+                report.pop("process_usage", None)
+                report["source"].pop("timing_ms", None)
+            self.assertEqual(reports[redact, "json"], reports[redact, "ndjson"])
+        for original, redacted in zip(reports[False, "json"]["cookies"],
+                                      reports[True, "json"]["cookies"]):
+            self.assertEqual(list(original), list(redacted))
+            for key in ("name", "expires", "secure", "http_only", "same_site",
+                        "session_only", "host_only", "host_only_basis", "context",
+                        "applicability"):
+                self.assertEqual(original[key], redacted[key], key)
+            for key in ("value", "path", "origin_attributes", "partition"):
+                self.assertEqual(redacted[key], "[redacted]")
 
     def test_unique_and_ambiguous_profile_defaults(self):
         for defaults in ([False], [True], [False, True], [True, False]):

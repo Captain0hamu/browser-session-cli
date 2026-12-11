@@ -540,6 +540,15 @@ class ChromeOfflineTests(unittest.TestCase):
     def cookies(self, report):
         return {cookie["name"]: cookie for cookie in report["cookies"]}
 
+    def ux_cli(self, action, *extra, code=0, output_format="json"):
+        args = self.command()[:-1]  # UX actions replace the legacy -ac preset.
+        args.insert(1, action)
+        args[args.index("--format") + 1] = output_format
+        result = subprocess.run([*args, *extra], env=self.env, capture_output=True,
+                                text=True, timeout=25)
+        self.assert_cli_result(result, code)
+        return result
+
     def assert_provider_read(self, provider, start=0):
         methods = [call[1] for call in provider.calls[start:]]
         if provider.provider == "secret-service":
@@ -685,6 +694,91 @@ class ChromeOfflineTests(unittest.TestCase):
         report = self.report(url="http://example.test/app")
         self.assertEqual(report["count"], 0)
         self.assertEqual(provider.calls, [], "out-of-scope values triggered key-store lookup")
+
+    def test_populated_metadata_and_fractional_expiry_are_preserved(self):
+        self.database()
+        value = "SYNTHETIC-POPULATED-METADATA"
+        self.insert("sessionid", value, host=".example.test", path="/app", persistent=1,
+                    expires=4102444800, partition="https://top.test", encrypted=b"", plaintext=value)
+        self.db.execute("UPDATE cookies SET expires_utc=expires_utc+250000, "
+                        "is_httponly=0, samesite=2, has_cross_site_ancestor=1")
+        self.db.commit()
+        cookie = self.report()["cookies"][0]
+        expected = dict(name="sessionid", value=value, domain=".example.test", path="/app",
+                        host_only=False, host_only_basis="Chrome host_key leading-dot convention",
+                        secure=True, http_only=False, session_only=False, has_expires=True,
+                        is_persistent=True, expires=4102444800.25, same_site="strict",
+                        partition={"top_frame_site_key": "https://top.test",
+                                   "has_cross_site_ancestor": True},
+                        context="default", origin_attributes=None, applicability="unknown")
+        for key, value in expected.items():
+            with self.subTest(field=key):
+                self.assertEqual(cookie[key], value)
+        # Both machine output and the human expiry renderer must accept fractional seconds.
+        self.ux_cli("cookies", output_format="text")
+
+    def test_optional_storage_types_remain_unknown_not_false(self):
+        self.database()
+        value = "SYNTHETIC-UNKNOWN-OPTIONAL"
+        self.insert(value=value, encrypted=b"", plaintext=value)
+        self.db.execute("UPDATE cookies SET is_secure='unknown', is_httponly=2, "
+                        "has_expires='unknown', is_persistent=2, expires_utc='unknown', "
+                        "samesite=99, has_cross_site_ancestor=2")
+        self.db.commit()
+        cookie = self.report(url="http://example.test/app")["cookies"][0]
+        for key in ("secure", "http_only", "has_expires", "is_persistent", "session_only",
+                    "expires", "same_site"):
+            self.assertIsNone(cookie[key], key)
+        self.assertEqual(cookie["partition"], {"top_frame_site_key": "",
+                                                "has_cross_site_ancestor": None})
+
+    def test_missing_optional_columns_and_invalid_required_text(self):
+        provider = self.provider(state="denied")
+        self.database()
+        self.db.executescript("DROP TABLE cookies; CREATE TABLE cookies ("
+                             "name TEXT, value TEXT, host_key TEXT, path TEXT, encrypted_value BLOB);")
+        value = "SYNTHETIC-MINIMAL-CHROME"
+        self.values.add(value)
+        self.db.execute("INSERT INTO cookies VALUES (?,?,?,?,?)",
+                        ("minimal", value, "example.test", "/", b""))
+        self.db.commit()
+        cookie = self.report()["cookies"][0]
+        for key in ("secure", "http_only", "has_expires", "is_persistent", "session_only",
+                    "expires", "same_site", "partition", "origin_attributes"):
+            self.assertIsNone(cookie[key], key)
+        self.assertTrue(cookie["host_only"])
+        self.assertEqual(cookie["context"], "default")
+        for invalid in (None, sqlite3.Binary(b"synthetic-blob"), "nul\0hidden"):
+            with self.subTest(invalid_type=type(invalid).__name__):
+                self.db.execute("UPDATE cookies SET name=?", (invalid,))
+                self.db.commit()
+                self.cli(code=3)
+        self.assertEqual(provider.calls, [], "plaintext or invalid text triggered key lookup")
+
+    def test_name_and_role_filters_do_not_hide_scoped_cipher_errors(self):
+        provider = self.provider(state="denied")
+        self.database()
+        self.insert("theme", "SYNTHETIC-UNSUPPORTED", encrypted=b"v99synthetic")
+        # Exact-name and candidate-role selection historically happen after extraction.
+        self.ux_cli("cookies", "--name", "missing", code=4)
+        self.cli(flags="-sf", code=4)
+        self.assertEqual(provider.calls, [])
+        self.db.execute("DELETE FROM cookies")
+        self.insert("theme", "SYNTHETIC-MISSING-KEY")
+        self.ux_cli("cookies", "--name", "missing", code=5)
+        self.assertTrue(provider.calls, "name filtering incorrectly skipped scoped key lookup")
+
+    def test_url_scope_precedes_unsupported_cipher_validation(self):
+        provider = self.provider(state="denied")
+        self.database()
+        for name, fields in (("host", {"host": "unrelated.test"}),
+                             ("path", {"path": "/apple"}),
+                             ("expired", {"persistent": 1, "expires": 1}),
+                             ("secure", {"secure": 1})):
+            self.insert(name, "SYNTHETIC-OUT-OF-SCOPE-" + name,
+                        encrypted=b"v99synthetic", **fields)
+        self.assertEqual(self.report(url="http://example.test/app")["cookies"], [])
+        self.assertEqual(provider.calls, [])
 
     def test_invalid_scope_does_not_access_key_store(self):
         provider = self.provider(state="denied")

@@ -16,6 +16,7 @@ from project_context import source_root
 
 
 ROOT = source_root(required=("include/bsess.h", "src/offline.c", "src/util.c",
+                            "src/cookie.c", "src/cookie_json.c",
                             "src/platform_posix.c", "src/platform_linux.c"))
 DRIVER = r"""
 #include "bsess.h"
@@ -65,6 +66,7 @@ class OfflineTests(unittest.TestCase):
                         "-Wall", "-Wextra", "-Wpedantic", "-Wconversion", *extra,
                         "-I" + str(ROOT / "include"), str(source),
                         str(ROOT / "src/offline.c"), str(ROOT / "src/util.c"),
+                        str(ROOT / "src/cookie.c"), str(ROOT / "src/cookie_json.c"),
                         str(ROOT / "src/platform_posix.c"), str(ROOT / "src/platform_linux.c"),
                         "-o", str(cls.driver), *flags], check=True)
         libdir = subprocess.check_output(
@@ -312,6 +314,62 @@ class OfflineTests(unittest.TestCase):
         db.commit()
         db.close()
         self.command("cookies", self.profile, "https://fixture.test/", code=4)
+
+    def test_origin_attributes_preserve_known_context_and_unknown_isolation(self):
+        cases = [
+            ("encoded", "^userContextId=%30%33&partitionKey=%28https%2Ctop.test%29",
+             "03", "(https,top.test)"),
+            ("duplicate_context", "^userContextId=3&userContextId=4", None, ""),
+            ("bad_context", "^userContextId=%78", None, ""),
+            ("nul_context", "^userContextId=3%00", None, None),
+            ("duplicate_partition", "^userContextId=3&partitionKey=a&partitionKey=b", "3", None),
+            ("bad_partition", "^userContextId=3&partitionKey=%zz", "3", None),
+            ("nul_partition", "^userContextId=3&partitionKey=top%00hidden", "3", None),
+            ("future", "^userContextId=3&futureIsolation=opaque", "3", None),
+            ("first_party", "^userContextId=3&firstPartyDomain=top.test", "3", None),
+            ("private", "^userContextId=3&privateBrowsingId=1", "3", None),
+            ("mobile", "^userContextId=3&geckoViewSessionContextId=opaque", "3", None),
+            ("known_empty", "^userContextId=3&privateBrowsingId=0&firstPartyDomain="
+             "&geckoViewSessionContextId=", "3", ""),
+            ("missing_equals", "^userContextId=3&broken", None, None),
+            ("missing_prefix", "not-origin-attributes", None, None),
+        ]
+        db = self.database()
+        for name, origin, _, _ in cases:
+            self.insert(db, name, origin=origin)
+        db.commit()
+        db.close()
+        cookies = {c["name"]: c for c in self.command(
+            "cookies", self.profile, "https://fixture.test/", "3")["cookies"]}
+        self.assertEqual(set(cookies), {case[0] for case in cases})
+        for name, origin, context, partition in cases:
+            with self.subTest(case=name):
+                cookie = cookies[name]
+                self.assertEqual(cookie["origin_attributes"], origin)
+                self.assertEqual(cookie["context"], context)
+                self.assertEqual(cookie["partition"], partition)
+                self.assertEqual(cookie["applicability"], "unknown")
+
+    def test_sqlite_partition_overrides_origin_without_losing_context(self):
+        db = self.database()
+        db.execute("ALTER TABLE moz_cookies ADD COLUMN partitionKey TEXT")
+        origins = ["^userContextId=3&partitionKey=origin",
+                   "^userContextId=3&futureIsolation=opaque"]
+        for index, origin in enumerate(origins):
+            db.execute("INSERT INTO moz_cookies VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (str(index), "synthetic-value", "fixture.test", "/", 4102444800,
+                        0, 1, 2, 0, origin, "sqlite-partition"))
+        db.commit()
+        db.close()
+        cookies = self.command("cookies", self.profile, "https://fixture.test/", "3")["cookies"]
+        self.assertEqual(len(cookies), 2)
+        for cookie, origin in zip(cookies, origins):
+            self.assertEqual(cookie["partition"], "sqlite-partition")
+            self.assertEqual(cookie["context"], "3")
+            self.assertEqual(cookie["origin_attributes"], origin)
+            self.assertTrue(cookie["host_only"])
+            self.assertEqual(cookie["host_only_basis"], "Firefox leading-dot storage convention")
+            self.assertEqual(cookie["same_site"], "strict")
 
     def test_exclusive_lock_private_copy(self):
         db = self.database()

@@ -130,6 +130,36 @@ class SessionModel(unittest.TestCase):
                 self.assertEqual(result, dict(cookies=[cookie], bundles=None, error=3))
         self.assertEqual(self.run_model([], valid), dict(cookies=[], bundles=[], error=0))
 
+    def test_mixed_type_scopes_nested_fields_and_key_order_survive(self):
+        scopes = ["3", 3, True, None,
+                  {"id": 3, "future": [False, None, {"a": 1, "b": 2}]},
+                  {"future": [False, None, {"b": 2, "a": 1}], "id": 3}]
+        cookies = []
+        for index, context in enumerate(scopes):
+            cookie = self.cookie("sessionid", value="synthetic-" + str(index),
+                                 secure=1, session_only="unknown", expires=4102444800.25,
+                                 arbitrary={"records": [None, True, {"nested": [1, "1"]}]})
+            cookie["context"] = context
+            cookie["origin_attributes"] = {"firstPartyDomain": "top.test", "future": [1, False]}
+            cookie["partition"] = {"topLevelSite": "https://top.test",
+                                   "unknown": {"opaque": [None, {"x": "y"}]}}
+            cookies.append(cookie)
+        result = self.run_model(cookies)
+        self.assertEqual(result["error"], 0)
+        self.assertEqual([len(b["authentication"]) for b in result["bundles"]], [1, 1, 1, 1, 2])
+        for before, after in zip(cookies, result["cookies"]):
+            self.assertEqual(list(after)[:len(before)], list(before))
+            for key, value in before.items():
+                self.assertEqual(after[key], value)
+            self.assertEqual(list(after)[-4:], ["role", "evidence", "rule_hints", "applicability"])
+        # Partition objects compare structurally, but arrays retain ordering and types.
+        pair = [dict(cookies[0]), dict(cookies[0])]
+        pair[1]["partition"] = {"unknown": {"opaque": [None, {"x": "y"}]},
+                                "topLevelSite": "https://top.test"}
+        self.assertEqual(len(self.run_model(pair)["bundles"]), 1)
+        pair[1]["partition"]["unknown"]["opaque"].reverse()
+        self.assertEqual(len(self.run_model(pair)["bundles"]), 2)
+
     def test_invalid_record_containers_are_source_errors(self):
         for records in ({}, [3], [None], [self.cookie("sessionid"), []]):
             with self.subTest(records=records):

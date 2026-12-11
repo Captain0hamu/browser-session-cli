@@ -79,8 +79,10 @@ def frame(opcode, payload, final=True):
 class WebSocketFixture:
     """One bounded, sequential loopback server; exceptions never print payloads."""
 
-    def __init__(self, mode="normal"):
+    def __init__(self, mode="normal", records=None, partition=None):
         self.mode = mode
+        self.records = records
+        self.partition = partition if partition is not None else {"userContext": "default"}
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
         self.listener.listen(4)
@@ -182,20 +184,30 @@ class WebSocketFixture:
                       "protocolVersion": "synthetic", "userAgent": "Synthetic"}
         elif method == "browsingContext.getTree":
             result = {"contexts": [context]}
+        elif method == "Target.getTargets":
+            result = {"targetInfos": [{"targetId": "synthetic-tab", "type": "page",
+                                       "url": URL, "title": "Synthetic fixture"}]}
+        elif method == "Target.attachToTarget":
+            result = {"sessionId": "synthetic-session"}
+        elif method == "Network.getCookies":
+            if request["params"] != {"urls": [URL]}:
+                raise ValueError("CDP cookie retrieval must be URL-scoped")
+            result = {"cookies": self.records}
         elif method == "browsingContext.navigate":
             result = {"navigation": None, "url": request["params"]["url"]}
         elif method == "storage.getCookies":
             selected_filter = request["params"].get("filter", {})
             if set(selected_filter) != {"domain", "path"}:
                 raise ValueError("Unscoped cookie retrieval must never be requested")
-            records = [{"name": "sessionid",
+            records = self.records if self.records is not None else [{"name": "sessionid",
                                     "value": {"type": "string", "value": PRIVATE},
                                     "domain": "127.0.0.1", "path": "/",
                                     "secure": False, "httpOnly": True,
                                     "sameSite": "lax"}]
             result = {"cookies": [record for record in records
-                                   if all(record[key] == value for key, value in selected_filter.items())],
-                       "partitionKey": {"userContext": "default"}}
+                                   if all(not isinstance(record.get(key), str) or record[key] == value
+                                          for key, value in selected_filter.items())],
+                       "partitionKey": self.partition}
         else:
             raise ValueError("Unexpected fixture method")
         if self.mode == "protocol-error":
@@ -508,6 +520,77 @@ class LiveProtocol(unittest.TestCase):
             self.assertEqual(selected, [URL])
             self.assertTrue(fixture.methods)
             self.assertEqual(set(fixture.methods), {"browsingContext.getTree"})
+
+    def test_bidi_expiry_unknown_encoding_and_literal_secure(self):
+        base = dict(name="sessionid", domain="127.0.0.1", path="/", secure=False,
+                    httpOnly=True, sameSite="lax", value={"type": "string", "value": PRIVATE})
+        records = [dict(base, name="absent"), dict(base, name="null", expiry=None),
+                   dict(base, name="text", expiry="unknown"),
+                   dict(base, name="fractional", expiry=4102444800.25),
+                   dict(base, name="expired", expiry=1),
+                   dict(base, name="secure_true", secure=True),
+                   dict(base, name="secure_integer", secure=1),
+                   dict(base, name="encoded", value={"type": "base64", "value": "U1lOVEhFVElD"})]
+        partition = {"userContext": "default", "sourceOrigin": "https://top.test",
+                     "future": {"nested": [None, False, 3]}}
+        with WebSocketFixture(records=records, partition=partition) as fixture:
+            self.write_state(websocket=fixture.url)
+            report = self.decoded(self.command("cookies", URL, "--instance", INSTANCE, "--json"))
+        cookies = {c["name"]: c for c in report["cookies"]}
+        self.assertEqual(set(cookies), {"absent", "null", "text", "fractional",
+                                        "secure_integer", "encoded"})
+        self.assertTrue(cookies["absent"]["session_only"])
+        for name in ("null", "text"):
+            self.assertIsNone(cookies[name]["session_only"])
+        self.assertEqual(cookies["text"]["expires"], "unknown")
+        self.assertFalse(cookies["fractional"]["session_only"])
+        self.assertEqual(cookies["fractional"]["expires"], 4102444800.25)
+        self.assertEqual(cookies["secure_integer"]["secure"], 1)
+        encoded = cookies["encoded"]
+        self.assertIsNone(encoded["value"])
+        self.assertEqual(encoded["protocol_value"], records[-1]["value"])
+        self.assertEqual(encoded["value_encoding"], "base64")
+        self.assertEqual(encoded["value_status"], "unsupported-encoding; raw protocol value retained")
+        for cookie in cookies.values():
+            self.assertEqual(cookie["partition"], partition)
+            self.assertEqual(cookie["context"], "default")
+            self.assertIsNone(cookie["origin_attributes"])
+            self.assertTrue(cookie["host_only"])
+
+    def test_live_required_metadata_errors_are_atomic(self):
+        for field in ("name", "domain", "path"):
+            for invalid in (None, 3, {}):
+                with self.subTest(field=field, invalid=invalid):
+                    record = dict(name="sessionid", domain="127.0.0.1", path="/",
+                                  value={"type": "string", "value": PRIVATE})
+                    record[field] = invalid
+                    with WebSocketFixture(records=[record]) as fixture:
+                        self.write_state(websocket=fixture.url)
+                        self.command("cookies", URL, "--instance", INSTANCE, code=8)
+
+    def test_cdp_literal_session_partition_and_unknown_expiry(self):
+        base = dict(name="sessionid", domain="127.0.0.1", path="/", secure=False,
+                    httpOnly=True, sameSite="Strict", value=PRIVATE)
+        partition = {"topLevelSite": "https://top.test", "hasCrossSiteAncestor": True}
+        records = [dict(base, name="session", session=True, expires=1),
+                   dict(base, name="not_literal", session=1, expires=1),
+                   dict(base, name="unknown", expires=None),
+                   dict(base, name="future", session=False, expires=4102444800.5,
+                        partitionKey=partition, partitionKeyOpaque=True),
+                   dict(base, name="expired", session=False, expires=1)]
+        with WebSocketFixture(records=records) as fixture:
+            self.write_state(browser="chrome", websocket=fixture.url)
+            report = self.decoded(self.command("cookies", URL, "-b", "chrome",
+                                               "--instance", INSTANCE, "--json"))
+        cookies = {c["name"]: c for c in report["cookies"]}
+        self.assertEqual(set(cookies), {"session", "unknown", "future"})
+        self.assertTrue(cookies["session"]["session_only"])
+        self.assertIsNone(cookies["session"]["expires"])
+        self.assertIsNone(cookies["unknown"]["session_only"])
+        self.assertEqual(cookies["future"]["partition"], partition)
+        self.assertTrue(cookies["future"]["partition_key_opaque"])
+        self.assertEqual(cookies["future"]["same_site"], "Strict")
+        self.assertEqual(cookies["future"]["expires"], 4102444800.5)
 
     def test_ux_live_presets_exact_name_and_unknown_expiry(self):
         with WebSocketFixture() as fixture:
