@@ -183,6 +183,38 @@ class OfflineTests(unittest.TestCase):
             {"url": "https://fixture.test/"}]}]}]})
         self.command("tabs", self.profile, code=3)
 
+    def test_snapshot_missing_diagnostic_does_not_mask_corruption_or_permissions(self):
+        missing = self.command("tabs", self.profile, code=3)
+        self.assertIn("no saved session snapshot", missing.stderr)
+        primary = self.profile / "sessionstore-backups/recovery.jsonlz4"
+        primary.parent.mkdir()
+        primary.write_bytes(b"synthetic-corrupt-header")
+        broken = self.command("tabs", self.profile, code=3)
+        self.assertIn("Invalid Mozilla LZ4 session header", broken.stderr)
+        self.assertNotIn("no saved session snapshot", broken.stderr)
+        if os.geteuid() != 0:
+            primary.chmod(0)
+            try:
+                denied = self.command("tabs", self.profile, code=5)
+                self.assertNotIn("no saved session snapshot", denied.stderr)
+            finally:
+                primary.chmod(0o600)
+
+    def test_all_saved_snapshot_fallback_locations(self):
+        files = ("sessionstore-backups/recovery.jsonlz4", "sessionstore.jsonlz4",
+                 "sessionstore-backups/recovery.baklz4",
+                 "sessionstore-backups/previous.jsonlz4", "sessionstore.js")
+        for filename in files:
+            with self.subTest(filename=filename):
+                if filename == "sessionstore.js":
+                    path = self.profile / filename
+                    path.write_text(json.dumps({"windows": []}))
+                    self.assertEqual(self.command("tabs", self.profile), [])
+                else:
+                    path = self.session(file=filename)
+                    self.assertEqual(len(self.command("tabs", self.profile)), 1)
+                path.unlink()
+
     def test_scoped_cookies_context_path_and_metadata(self):
         db = self.database()
         self.insert(db, "in_scope")

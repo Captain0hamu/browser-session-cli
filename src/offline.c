@@ -102,7 +102,7 @@ static bool add_profile(json_t *profiles, const char *root, const char *section,
     return true;
 }
 
-static bool read_registry(json_t *profiles, const char *root, bs_error *e)
+static bool read_registry(json_t *all_profiles, const char *root, bs_error *e)
 {
     char *path = join_path(root, "profiles.ini");
     if (!path) {
@@ -117,10 +117,18 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
         file_error(e, "Cannot read Firefox profile registry");
         return false;
     }
+    json_t *profiles = json_array(), *installs = json_array();
+    if (!profiles || !installs) {
+        json_decref(profiles);
+        json_decref(installs);
+        fclose(f);
+        bs_fail(e, BS_IO, "Out of memory");
+        return false;
+    }
     char line[8192];
     size_t total = 0;
     char section[256] = "", name[1024] = "", value[4096] = "";
-    bool relative = true, is_default = false, ok = true, active = false;
+    bool relative = true, is_default = false, ok = true, active = false, install = false;
     while (fgets(line, sizeof(line), f)) {
         size_t n = strlen(line);
         total += n;
@@ -138,6 +146,7 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
             }
             char *end = strchr(s, ']');
             active = end && !strncmp(s + 1, "Profile", 7);
+            install = end && !strncmp(s + 1, "Install", 7);
             section[0] = name[0] = value[0] = 0;
             relative = true;
             is_default = false;
@@ -152,13 +161,33 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
             }
             continue;
         }
-        if (!active || *s == ';' || *s == '#')
+        if ((!active && !install) || *s == ';' || *s == '#')
             continue;
         char *eq = strchr(s, '=');
         if (!eq)
             continue;
         *eq++ = 0;
         char *key = trim(s), *v = trim(eq);
+        if (install) {
+            if (!strcmp(key, "Default") && *v) {
+                char *full = *v == '/' ? strdup(v) : join_path(root, v);
+                if (!full) {
+                    bs_fail(e, BS_IO, "Out of memory");
+                    ok = false;
+                    break;
+                }
+                char *resolved = realpath(full, NULL);
+                free(full);
+                if (resolved && json_array_append_new(installs, json_string(resolved))) {
+                    bs_fail(e, BS_IO, "Out of memory");
+                    ok = false;
+                }
+                free(resolved);
+                if (!ok)
+                    break;
+            }
+            continue;
+        }
         char *dest = NULL;
         size_t max = 0;
         if (!strcmp(key, "Name")) {
@@ -189,6 +218,40 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
     if (ok && active)
         ok = add_profile(profiles, root, section, name, value, relative, is_default, e);
     fclose(f);
+    /* Install defaults supersede legacy defaults only when they match this registry. */
+    bool matched = false;
+    size_t i, j;
+    json_t *profile, *candidate;
+    json_array_foreach(profiles, i, profile)
+    {
+        json_array_foreach(installs, j, candidate)
+        {
+            if (!strcmp(bs_str(profile, "path"), json_string_value(candidate)))
+                matched = true;
+        }
+    }
+    if (ok && matched) {
+        json_array_foreach(profiles, i, profile)
+        {
+            bool selected = false;
+            json_array_foreach(installs, j, candidate)
+            {
+                if (!strcmp(bs_str(profile, "path"), json_string_value(candidate)))
+                    selected = true;
+            }
+            if (json_object_set_new(profile, "default", json_boolean(selected))) {
+                bs_fail(e, BS_IO, "Out of memory");
+                ok = false;
+                break;
+            }
+        }
+    }
+    if (ok && json_array_extend(all_profiles, profiles)) {
+        bs_fail(e, BS_IO, "Out of memory");
+        ok = false;
+    }
+    json_decref(profiles);
+    json_decref(installs);
     return ok;
 }
 
@@ -220,9 +283,11 @@ json_t *bs_ff_profiles(bs_error *e)
             json_t *a = json_array_get(out, i), *b = json_array_get(out, j);
             if (!strcmp(bs_str(a, "path"), bs_str(b, "path")) &&
                 !strcmp(bs_str(a, "id"), bs_str(b, "id")) &&
-                !strcmp(bs_str(a, "name"), bs_str(b, "name")))
+                !strcmp(bs_str(a, "name"), bs_str(b, "name"))) {
+                if (json_is_true(json_object_get(b, "default")))
+                    json_object_set_new(a, "default", json_true());
                 json_array_remove(out, j);
-            else
+            } else
                 ++j;
         }
     }
@@ -257,7 +322,16 @@ char *bs_ff_profile(const char *selection, bs_error *e)
     {
         if (!selection || !*selection || !strcmp(selection, bs_str(item, "id")) ||
             !strcmp(selection, bs_str(item, "name")) || !strcmp(selection, bs_str(item, "path"))) {
-            if (!match || strcmp(bs_str(match, "path"), bs_str(item, "path"))) {
+            bool seen = false;
+            for (size_t j = 0; j < i; ++j) {
+                json_t *prior = json_array_get(profiles, j);
+                if ((!selection || !*selection || !strcmp(selection, bs_str(prior, "id")) ||
+                     !strcmp(selection, bs_str(prior, "name")) ||
+                     !strcmp(selection, bs_str(prior, "path"))) &&
+                    !strcmp(bs_str(prior, "path"), bs_str(item, "path")))
+                    seen = true;
+            }
+            if (!seen) {
                 match = item;
                 ++found;
             }
@@ -280,7 +354,9 @@ char *bs_ff_profile(const char *selection, bs_error *e)
                 "Firefox profile selection is ambiguous; run profiles, then use --profile ID or "
                 "session --pick");
     } else
-        bs_fail(e, BS_SOURCE, "No matching Firefox profile");
+        bs_fail(e, BS_SOURCE,
+                "No matching Firefox profile; use --profile with the Root Directory from "
+                "Firefox about:profiles");
     json_decref(profiles);
     return result;
 }
@@ -294,6 +370,15 @@ char *bs_ff_default_profile(bs_error *e)
     json_array_foreach(profiles, i, item)
     {
         if (json_is_true(json_object_get(item, "default"))) {
+            bool seen = false;
+            for (size_t j = 0; j < i; ++j) {
+                json_t *prior = json_array_get(profiles, j);
+                if (json_is_true(json_object_get(prior, "default")) &&
+                    !strcmp(bs_str(prior, "path"), bs_str(item, "path")))
+                    seen = true;
+            }
+            if (seen)
+                continue;
             match = item;
             defaults++;
         }
@@ -435,10 +520,13 @@ json_t *bs_ff_tabs(const char *profile, bs_error *e)
             last = attempt;
     }
     if (!root) {
-        if (last.code)
+        if (last.code && !strstr(last.message, "No such file"))
             *e = last;
         else
-            bs_fail(e, BS_SOURCE, "No readable Firefox session snapshot");
+            bs_fail(e, BS_SOURCE,
+                    "Selected Firefox profile has no saved session snapshot; run Firefox and "
+                    "exit normally, check Restore previous session, and verify --profile against "
+                    "the Root Directory in about:profiles");
         return NULL;
     }
     json_t *out = json_array(), *window;

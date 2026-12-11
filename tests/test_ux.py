@@ -244,6 +244,55 @@ class UX(unittest.TestCase):
         self.assertTrue(all("redact" in line.lower() for line in redacted))
         self.assertNotIn("example.test", "\n".join(redacted))
 
+    def test_install_defaults_override_legacy_default_without_changing_explicit_selection(self):
+        self.registry([True, False])
+        registry = self.root / ".mozilla/firefox/profiles.ini"
+        second = self.root / "profile1"
+        (second / "sessionstore-backups/recovery.jsonlz4").write_bytes(
+            fixtures.mozlz4({"windows": [{"tabs": [{"entries": [
+                {"url": "https://install-default.test/"}], "index": 1}]}]}))
+        original = registry.read_text()
+        for install in (f"[InstallSynthetic]\nDefault={second}\nLocked=1\n",
+                        "[InstallSynthetic]\nDefault=../../profile1\nLocked=1\n"):
+            for content in (install + original, original + install):
+                registry.write_text(content)
+                self.assertEqual(self.run_cli("urls").stdout, "https://install-default.test/\n")
+                self.assertIn("example.test", self.run_cli(
+                    "urls", "--profile", "Profile0").stdout)
+        registry.write_text(original + f"[InstallA]\nDefault={second}\n"
+                            f"[InstallB]\nDefault={self.profile}\n")
+        self.assertIn("--profile", self.run_cli("tabs", code=2).stderr)
+        self.run_cli("tabs", "--profile", "Profile1", "--json")
+        # Unregistered and nonexistent install defaults must not invent profiles.
+        registry.write_text(original + f"[InstallA]\nDefault={self.root}\n"
+                            "[InstallB]\nDefault=missing\n")
+        self.assertIn("example.test", self.run_cli("urls").stdout)
+
+    def test_duplicate_profile_paths_do_not_create_default_ambiguity(self):
+        self.registry([True, False])
+        registry = self.root / ".mozilla/firefox/profiles.ini"
+        registry.write_text(registry.read_text() +
+            f"[Profile2]\nName=Alias\nIsRelative=0\nPath={self.profile}\nDefault=1\n")
+        self.run_cli("tabs", "--json")
+        self.run_cli("tabs", "--profile", "Alias", "--json")
+        # A repeated nonadjacent path must not mask actual ambiguity either.
+        self.run_cli("extract", "-b", "firefox", "--url", URL, "-ac", code=2)
+
+    def test_missing_registry_and_snapshot_have_distinct_actionable_errors(self):
+        missing = self.run_cli("tabs", "--json", "--color", "always", code=3)
+        self.assertIn("No matching Firefox profile", missing.stderr)
+        self.assertIn("about:profiles", missing.stderr)
+        self.registry([True, False])
+        (self.profile / "sessionstore-backups/recovery.jsonlz4").unlink()
+        # Profile1 still has a valid snapshot, but it must not be substituted.
+        missing = self.run_cli("tabs", "--json", "--color", "always", code=3)
+        self.assertIn("no saved session snapshot", missing.stderr)
+        self.assertIn("exit normally", missing.stderr)
+        self.assertIn("Restore previous session", missing.stderr)
+        self.assertIn("--profile", missing.stderr)
+        self.assertNotIn("\x1b", missing.stderr)
+        self.run_cli("tabs", "--profile", "Profile1", "--json")
+
     def test_metadata_commands_do_not_open_cookie_database(self):
         self.db.close()
         (self.profile / "cookies.sqlite").unlink()

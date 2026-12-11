@@ -78,6 +78,56 @@ class RuntimePaths(unittest.TestCase):
         self.assertEqual(self.complete(), ["synthetic-profile"])
         self.assertFalse((self.root / "config").exists())
 
+    def test_firefox_registry_roots_are_metadata_only(self):
+        roots = [self.home / ".mozilla/firefox",
+                 self.home / ".var/app/org.mozilla.firefox/.mozilla/firefox",
+                 self.home / ".var/app/org.mozilla.firefox/config/mozilla/firefox",
+                 self.home / "snap/firefox/common/.mozilla/firefox",
+                 Path(self.env["XDG_CONFIG_HOME"]) / "mozilla/firefox"]
+        os.mkfifo(self.profile / "cookies.sqlite", 0o600)
+        before = {p: p.read_bytes() for p in self.profile.rglob("*") if p.is_file()}
+        for root in roots:
+            with self.subTest(root=root.relative_to(self.root)):
+                root.mkdir(parents=True, exist_ok=True)
+                registry = root / "profiles.ini"
+                registry.write_text("[Profile0]\nName=Synthetic\nIsRelative=0\n"
+                                    f"Path={self.profile}\nDefault=1\n")
+                registry.chmod(0o400)
+                result = self.command("profiles", "--json")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(len(json.loads(result.stdout)), 1)
+                result = self.command("urls")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "https://synthetic.invalid/\n")
+                registry.unlink()
+        self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    def test_registry_root_aliases_and_repeated_profile_paths_are_not_ambiguous(self):
+        root = self.home / ".mozilla/firefox"
+        root.mkdir(parents=True)
+        (root / "profiles.ini").write_text(
+            f"[Profile0]\nName=Synthetic\nIsRelative=0\nPath={self.profile}\nDefault=1\n")
+        # XDG points at the same registry using a different lexical spelling.
+        config = self.home / "config-alias"
+        config.mkdir()
+        (config / "mozilla").symlink_to(self.home / ".mozilla", target_is_directory=True)
+        env = dict(self.env, XDG_CONFIG_HOME=str(config))
+        result = self.command("profiles", "--json", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(json.loads(result.stdout)), 1)
+        self.assertEqual(self.command("tabs", "--json", env=env).returncode, 0)
+
+    def test_unset_xdg_config_uses_home_config_registry(self):
+        registry = self.home / ".config/mozilla/firefox"
+        registry.mkdir(parents=True)
+        (registry / "profiles.ini").write_text(
+            f"[Profile0]\nName=Synthetic\nIsRelative=0\nPath={self.profile}\nDefault=1\n")
+        env = dict(self.env)
+        env.pop("XDG_CONFIG_HOME")
+        result = self.command("urls", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "https://synthetic.invalid/\n")
+
     def test_owned_nonprivate_and_sticky_temporary_bases(self):
         for mode in (0o755, 0o1777):
             with self.subTest(mode=oct(mode)):
