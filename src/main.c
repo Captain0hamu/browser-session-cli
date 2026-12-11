@@ -15,40 +15,120 @@
 #include <time.h>
 #include <unistd.h>
 
-static void help(FILE *f, const char *cmd)
+/* Match the installed firefox-local / Python argparse palette. Only syntax,
+ * not user data, is passed here. Widths are applied before adding ANSI spans. */
+static void help_syntax(FILE *f, const char *text, bool color)
 {
-    if (cmd && !strcmp(cmd, "tui")) {
-        fputs(BS_TUI_NAME
-              " " BSESS_VERSION " - native terminal interface for " BS_APP_NAME "\n"
-              "Usage: " BS_TUI_NAME " [--browser firefox|chrome] [scope options]\n"
-              "       " BS_APP_NAME " tui [scope options] (compatibility entry)\n\n"
-              "Browser -> scope -> extraction item; --profile/--instance preselects a scope.\n"
-              "Requires TTY stdin/stdout and a non-dumb TERM.\n"
-              "Scope: --profile, --instance, --backend, --tab or --url, --context,\n"
-              "       --top-level-site, --patterns, --key-store, --timeout-ms, --color.\n"
-              "h/Left back; j/Down down; k/Up up; l/Right/Enter select.\n"
-              "b browser; e items; s session; c cookies; v reveal/redact; r refresh; ? help; q "
-              "quit.\n"
-              "Values start redacted. --redact locks redaction; v cannot override it.\n"
-              "[/] scroll long result lines horizontally; 0 resets the horizontal position.\n"
-              "No implicit browser launch or result saving.\n"
-              "Optional Nerd Font eye: SESHPEEK_TUI_NERD_FONT=1 (ASCII by default).\n",
-              f);
+    while (*text) {
+        if (!isalnum((unsigned char)*text) && *text != '-' && *text != '_') {
+            fputc(*text++, f);
+            continue;
+        }
+        const char *start = text;
+        while (isalnum((unsigned char)*text) || *text == '-' || *text == '_')
+            ++text;
+        size_t length = (size_t)(text - start);
+        char word[64];
+        const char *style = NULL;
+        if (length < sizeof word) {
+            memcpy(word, start, length);
+            word[length] = '\0';
+            bool metavar = isupper((unsigned char)*word) != 0;
+            for (size_t i = 1; i < length; ++i)
+                if (islower((unsigned char)word[i]))
+                    metavar = false;
+            if (!strcmp(word, BS_APP_NAME) || !strcmp(word, BS_TUI_NAME))
+                style = "\033[1;35m";
+            else if (*word == '-')
+                style = "\033[1;36m";
+            else if (!strcmp(word, "Usage") || !strcmp(word, "Commands") ||
+                     !strcmp(word, "Options") || !strcmp(word, "Browser"))
+                style = "\033[1;34m";
+            else if (bs_command_exists(word) || !strcmp(word, "launch") || !strcmp(word, "stop"))
+                style = "\033[1;32m";
+            else if (metavar || !strcmp(word, "options"))
+                style = "\033[1;33m";
+        }
+        if (color && style)
+            fputs(style, f);
+        fwrite(start, 1, length, f);
+        if (color && style)
+            fputs("\033[0m", f);
+    }
+}
+
+static void help_row(FILE *f, const char *syntax, int width, const char *description, bool color)
+{
+    fputs("  ", f);
+    help_syntax(f, syntax, color);
+    int padding = width - (int)strlen(syntax);
+    fprintf(f, "%*s%s\n", padding > 1 ? padding : 1, "", description);
+}
+
+static void help_usage(FILE *f, const char *cmd, bool color)
+{
+    help_syntax(f, "Usage: " BS_APP_NAME " ", color);
+    if (cmd) {
+        help_syntax(f, cmd, color);
+        help_syntax(f,
+                    !strcmp(cmd, "session") || !strcmp(cmd, "cookies") ? " URL [options]\n"
+                    : !strcmp(cmd, "browser")                          ? " COMMAND [options]\n"
+                    : !strcmp(cmd, "completion")                       ? " SHELL\n"
+                                                                       : " [options]\n",
+                    color);
         return;
     }
-    fputs(BS_APP_NAME
-          " " BSESS_VERSION " - scoped browser session inspection\n"
-          "Usage: " BS_APP_NAME " tabs | urls | session URL | cookies URL [options]\n"
-          "       " BS_APP_NAME " session --tab REF | session --pick\n"
-          "       " BS_APP_NAME " cookies --tab REF --name sessionid\n"
-          "       " BS_APP_NAME " help [COMMAND] | COMMAND --help\n"
-          "       " BS_APP_NAME
-          " extract -b firefox|chrome (--tab ID|--url URL) (-f|-a) [-c] [-s]\n"
-          "       " BS_APP_NAME " browser launch firefox|chrome --temporary [--headless]\n"
-          "       " BS_APP_NAME " browser stop --instance ID [-b firefox|chrome]\n"
-          "       " BS_APP_NAME " completion bash|zsh|fish\n"
-          "       " BS_TUI_NAME " [--profile ID_OR_PATH | --instance ID] (TUI)\n"
-          "       " BS_APP_NAME " tui [scope options] (compatibility entry)\n\n"
+    help_syntax(f, "COMMAND [options]\n       " BS_TUI_NAME " [options]\n\n", color);
+    help_row(f, "tabs", 20, "List tabs", color);
+    help_row(f, "urls", 20, "List URLs", color);
+    help_row(f, "session URL", 20, "Inspect auth/CSRF candidates", color);
+    help_row(f, "cookies URL", 20, "List cookies", color);
+    help_row(f, "browser COMMAND", 20, "Manage a browser", color);
+    fputc('\n', f);
+    help_row(f, "--help", 20, "All commands and options", color);
+    help_row(f, "help COMMAND", 20, "Command help", color);
+}
+
+static void help(FILE *f, const char *cmd, const bs_options *options)
+{
+    bool color = bs_ux_color(options, fileno(f));
+    if (cmd && !strcmp(cmd, "tui")) {
+        help_syntax(
+            f,
+            BS_TUI_NAME
+            " " BSESS_VERSION " - native terminal interface for " BS_APP_NAME "\n"
+            "Usage: " BS_TUI_NAME " [--browser firefox|chrome] [scope options]\n"
+            "       " BS_APP_NAME " tui [scope options] (compatibility entry)\n\n"
+            "Browser -> scope -> extraction item; --profile/--instance preselects a scope.\n"
+            "Requires TTY stdin/stdout and a non-dumb TERM.\n"
+            "Scope: --profile, --instance, --backend, --tab or --url, --context,\n"
+            "       --top-level-site, --patterns, --key-store, --timeout-ms, --color.\n"
+            "h/Left back; j/Down down; k/Up up; l/Right/Enter select.\n"
+            "b browser; e items; s session; c cookies; v reveal/redact; r refresh; ? help; q "
+            "quit.\n"
+            "Values start redacted. --redact locks redaction; v cannot override it.\n"
+            "[/] scroll long result lines horizontally; 0 resets the horizontal position.\n"
+            "No implicit browser launch or result saving.\n"
+            "Optional Nerd Font eye: SESHPEEK_TUI_NERD_FONT=1 (ASCII by default).\n",
+            color);
+        return;
+    }
+    fprintf(f, BS_APP_NAME " " BSESS_VERSION " - scoped browser session inspection\n\n");
+    help_usage(f, cmd, color);
+    if (!cmd || !strcmp(cmd, "browser"))
+        help_syntax(f,
+                    "\nBrowser:\n"
+                    "  " BS_APP_NAME " browser launch BROWSER --temporary [options]\n"
+                    "  " BS_APP_NAME " browser stop --instance ID [options]\n"
+                    "  BROWSER: firefox, chrome\n",
+                    color);
+    if (!cmd || !strcmp(cmd, "extract"))
+        help_syntax(f,
+                    "\nLegacy extraction:\n"
+                    "  " BS_APP_NAME " extract -b BROWSER --url URL -f [-c] [-s]\n"
+                    "  " BS_APP_NAME " extract -b BROWSER --tab ID -a [-c] [-s]\n",
+                    color);
+    fputs("\n"
           "Purpose-command default: Firefox; a unique default/profile is selected automatically.\n"
           "Explicit --instance uses its verified managed browser; never launches implicitly.\n"
           "tabs lists saved/live metadata; urls prints complete URLs, one per line.\n"
@@ -73,32 +153,44 @@ static void help(FILE *f, const char *cmd)
                     " %s\nMetadata only; --tab selects one tab for urls.\n\n",
                     cmd);
     } else {
+        help_syntax(f, "\nCommands:\n", color);
+        help_row(f, "profiles", 20, "List browser profiles", color);
+        help_row(f, "doctor", 20, "Check browser support (requires -b)", color);
+        help_row(f, "extract", 20, "Legacy extraction flags", color);
+        help_row(f, "browser launch", 20, "Start a managed browser", color);
+        help_row(f, "browser stop", 20, "Stop a managed browser", color);
+        help_row(f, "completion SHELL", 20, "Generate shell completion", color);
+        help_row(f, "tui", 20, "Open the TUI (or run " BS_TUI_NAME ")", color);
         fputs("Also: profiles (metadata), doctor (requires -b), extract (legacy).\n"
               "Useful options: --profile ID_OR_PATH, --json, --redact, --color auto|always|never.\n"
               "Compatibility: bsess and BSESS_* remain supported; runtime namespace is unchanged.\n"
               "Use " BS_APP_NAME " help COMMAND for options.\n",
               f);
-        return;
     }
+    help_syntax(f, "\nOptions:\n", color);
     size_t n;
     const bs_optdef *defs = bs_option_registry(&n);
     for (size_t i = 0; i < n; i++) {
         const char *name = defs[i].name;
-        bool purpose = !strcmp(cmd, "session") || !strcmp(cmd, "cookies");
-        bool metadata = !strcmp(cmd, "tabs") || !strcmp(cmd, "urls") || !strcmp(cmd, "profiles");
+        bool purpose = cmd && (!strcmp(cmd, "session") || !strcmp(cmd, "cookies"));
+        bool metadata =
+            cmd && (!strcmp(cmd, "tabs") || !strcmp(cmd, "urls") || !strcmp(cmd, "profiles"));
         if ((purpose || metadata) && (defs[i].short_name == 'f' || defs[i].short_name == 'a' ||
                                       defs[i].short_name == 'c' || defs[i].short_name == 's'))
             continue;
-        if ((strcmp(cmd, "cookies") && !strcmp(name, "name")) ||
-            (!purpose && !strcmp(name, "pick")) ||
-            ((purpose || metadata) &&
-             (!strcmp(name, "headless") || !strcmp(name, "temporary") || !strcmp(name, "binary"))))
+        if (cmd &&
+            ((strcmp(cmd, "cookies") && !strcmp(name, "name")) ||
+             (!purpose && !strcmp(name, "pick")) ||
+             ((purpose || metadata) && (!strcmp(name, "headless") || !strcmp(name, "temporary") ||
+                                        !strcmp(name, "binary")))))
             continue;
+        char syntax[128];
         if (defs[i].short_name)
-            fprintf(f, "  -%c, ", defs[i].short_name);
+            snprintf(syntax, sizeof syntax, "-%c, --%s%s", defs[i].short_name, name,
+                     defs[i].argument ? " VALUE" : "");
         else
-            fputs("      ", f);
-        fprintf(f, "--%-17s %s%s\n", defs[i].name, defs[i].argument ? "VALUE  " : "", defs[i].help);
+            snprintf(syntax, sizeof syntax, "    --%s%s", name, defs[i].argument ? " VALUE" : "");
+        help_row(f, syntax, 31, defs[i].help, color);
     }
     fputs("\nExit codes: 0 success (including zero matches), 2 usage, 3 source, "
           "4 unsupported, 5 permission, 6 contention, 7 IO, 8 protocol.\n",
@@ -509,7 +601,7 @@ int main(int argc, char **argv)
     double start = bs_now(), profile_ms = 0, tabs_ms = 0, cookies_ms = 0, classify_ms = 0;
     int pos = 0, rc = 0;
     if (argc == 1 && !tui_entry) {
-        help(stdout, NULL);
+        help_usage(stdout, NULL, bs_ux_color(&o, STDOUT_FILENO));
         goto done;
     }
     if (argc > 1 && !strcmp(argv[1], "__complete")) {
@@ -555,7 +647,7 @@ int main(int argc, char **argv)
             bs_fail(&e, BS_USAGE, "Unknown help command; try " BS_APP_NAME " help session");
             goto error;
         }
-        help(stdout, pos < argc ? argv[pos] : NULL);
+        help(stdout, pos < argc ? argv[pos] : NULL, &o);
         goto done;
     }
     if (o.help) {
@@ -563,7 +655,7 @@ int main(int argc, char **argv)
             bs_fail(&e, BS_USAGE, "Unknown command; try " BS_APP_NAME " help");
             goto error;
         }
-        help(stdout, explicit_command ? cmd : NULL);
+        help(stdout, explicit_command ? cmd : NULL, &o);
         goto done;
     }
     o.command = cmd;

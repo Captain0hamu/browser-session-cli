@@ -99,7 +99,7 @@ class UX(unittest.TestCase):
         os.mkfifo(self.profile / "cookies.sqlite", 0o600)
         for args in ((), ("--help",), ("help",)):
             text = self.run_cli(*args).stdout.lower()
-            for word in ("tabs", "urls", "session", "cookies", "firefox", "candidate"):
+            for word in ("tabs", "urls", "session", "cookies", "candidate"):
                 self.assertIn(word, text)
         for command in ("tabs", "urls", "session", "cookies", "extract"):
             direct = self.run_cli(command, "--help").stdout
@@ -107,6 +107,60 @@ class UX(unittest.TestCase):
             self.assertIn("--json", direct)
             self.assertIn("--color", direct)
         self.run_cli("help", "nonexistent", code=2)
+
+    def test_default_usage_is_short_and_details_require_help(self):
+        brief = self.run_cli().stdout
+        self.assertTrue(brief.startswith("Usage: seshpeek COMMAND [options]\n"))
+        self.assertLessEqual(len(brief.splitlines()), 14)
+        for unwanted in ("|", "Purpose-command default:", "Also:", "Exit codes:", "--timeout-ms"):
+            self.assertNotIn(unwanted, brief)
+        self.assertIn("--help", brief)
+        self.assertIn("seshui [options]", brief)
+        full = self.run_cli("--help").stdout
+        self.assertEqual(full, self.run_cli("help").stdout)
+        for detail in ("Purpose-command default:", "Also:", "Options:", "--timeout-ms", "--profile"):
+            self.assertIn(detail, full)
+        self.assertNotIn("\x1b", brief + full)
+        self.assertFalse(self.cache.exists())
+
+    def test_help_palette_and_color_policy(self):
+        code, _, screen = self.terminal([], stdout_tty=True)
+        self.assertEqual(code, 0)
+        self.assertIn("\x1b[1;34mUsage\x1b[0m", screen)
+        self.assertIn("\x1b[1;32mtabs\x1b[0m", screen)
+        self.assertIn("\x1b[1;36m--help\x1b[0m", screen)
+        self.assertIn("\x1b[1;33mURL\x1b[0m", screen)
+        plain = self.run_cli().stdout
+        self.assertEqual(ANSI.sub("", screen).replace("\r\n", "\n"), plain)
+        for changes in ({"NO_COLOR": "1"}, {"TERM": "dumb"}):
+            code, _, text = self.terminal([], env=dict(self.env, **changes), stdout_tty=True)
+            self.assertEqual(code, 0)
+            self.assertNotIn("\x1b", text)
+        for args, colored in ((["--help"], True), (["--help", "--color", "never"], False),
+                              (["--help", "--json", "--color", "always"], False)):
+            code, _, text = self.terminal(args, stdout_tty=True)
+            self.assertEqual(code, 0)
+            self.assertEqual(bool(ANSI.search(text)), colored)
+        forced = self.run_cli("session", "--help", "--color", "always",
+                              env=dict(self.env, NO_COLOR="1", TERM="dumb")).stdout
+        self.assertIn("\x1b[1;32msession\x1b[0m", forced)
+        self.assertIn("\x1b[1;36m--profile\x1b[0m", forced)
+        self.assertIn("\x1b[1;36m-b\x1b[0m", forced)
+        self.assertIn("\x1b[1;36m--browser\x1b[0m", forced)
+        self.assertNotIn("\x1b[1;32m-b\x1b[0m", forced)
+        self.assertEqual(ANSI.sub("", forced), self.run_cli("session", "--help").stdout)
+        self.assertNotIn("Usage: seshpeek tabs", ANSI.sub("", forced))
+
+    def test_detailed_help_keeps_browser_and_legacy_syntax(self):
+        for args in (("--help",), ("help", "browser"), ("browser", "--help")):
+            text = self.run_cli(*args).stdout
+            self.assertIn("browser launch BROWSER --temporary [options]", text)
+            self.assertIn("browser stop --instance ID [options]", text)
+            self.assertIn("BROWSER: firefox, chrome", text)
+        for args in (("--help",), ("extract", "--help")):
+            text = self.run_cli(*args).stdout
+            self.assertIn("extract -b BROWSER --url URL -f [-c] [-s]", text)
+            self.assertIn("extract -b BROWSER --tab ID -a [-c] [-s]", text)
 
     def test_presets_and_legacy_envelopes(self):
         for command, flags, key, count in (("session", "-sf", "sessions", 3),
