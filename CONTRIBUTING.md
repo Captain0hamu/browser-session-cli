@@ -7,7 +7,6 @@ runtime の依存ではありません。テスト時だけ、次の入口が検
 git clone https://github.com/Captain0hamu/seshpeek.git
 cd seshpeek
 ./dev test --nix
-# ソースを編集し、同じコマンドで再実行
 ./dev test --nix --test tui
 ./dev test --nix --sanitize
 ```
@@ -20,12 +19,12 @@ cd seshpeek
 `verification.json` の **exact commit** だけを `.cache/verification` に取得します。
 branch tip を追従せず、手入力の SHA や第2 checkout は通常不要です。
 `build-dev/host`・`build-dev/nix` 配下を通常 / sanitizer 別に使います。
-ソースやテストの未 commit 編集も対象ですが、これは **未検証のローカル開発実行** です。
+ソースやテストの未 commit 編集も対象ですが、これは **working tree に対するローカル test** です。
 CI / release の clean checkout・exact SHA・provenance 検査を代替しません。
 
 ## テストを編集・追加する場合
 
-テスト・配布用 Python は別の検証 repository 側に置き、アプリ本体へ戻しません。
+テスト・配布用 Python は同じ repository の検証 branch 側に置き、アプリ本体へ戻しません。
 取得した checkout で作業 branch を作れます（`.cache/` はアプリ側 Git の対象外）。
 
 ```sh
@@ -41,4 +40,4 @@ git -C .cache/verification switch -c my-test-change
 maintainer が統合時に扱います。自動 cache の branch や編集は勝手に破棄しません。
 
 合成 fixture のみ使用し、実 profile・Cookie/token・個人 URL・capture を commit しないでください。
-デモは `./dev demo -- --binary /path/to/seshpeek` で検証側の合成データ generator に委譲します。
+デモは `./dev demo -- --binary /path/to/seshpeek --run` で合成データだけの TUI を起動します。

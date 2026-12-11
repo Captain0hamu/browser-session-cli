@@ -1,143 +1,89 @@
 # seshpeek
 
-![seshpeek — purple terminal wordmark with an angular bracketed eye](assets/brand/logo.svg)
+![seshpeek](assets/brand/logo.svg)
 
-[![CI](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml/badge.svg)](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml)
-[![Release: 0.4.1](https://img.shields.io/badge/release-0.4.1-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.4.1)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[English](README.en.md) · [Build](BUILDING.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
 
-ブラウザーのタブ・Cookie・認証候補を調べる C17 製 CLI `seshpeek` / TUI `seshui`。
+**ブラウザーの「どのタブ・どの scope・どの Cookie？」を、ターミナルからたどる。**
 
-main は 0.4.1 本体を整理した系列です。公開最新版は [Releases](https://github.com/Captain0hamu/seshpeek/releases/latest)。
+`seshpeek` はブラウザーの保存済みデータや専用 managed instance を調べる C17 CLI。
+自前の TUI `seshui` では、ブラウザー → profile → タブ → session 候補 / Cookie を選んで確認できます。
 
-## 📦 インストール
+## 触って分かる TUI
 
-### Linux x86_64 — バイナリー（Bash）
+![合成データだけを使った seshui の実操作](assets/demo/tui.gif)
+
+デモは `.test` ドメインとダミー Cookie のみ。実 profile・実認証情報は使用しません。
+TUI は値を既定で伏せ、`?` で操作説明を表示します。
+
+clone 後、実 profile を使わず試す（Nix）:
+
+```bash
+./dev test --nix --test integration
+./dev demo --nix -- --binary build-dev/nix/normal/seshpeek --run
+```
+
+## こんなときに
+
+- **タブを整理する** — 保存済み Firefox タブを列挙し、URL をパイプへ渡す。
+- **scope の違いを調べる** — domain / path / container / partition を混同せず Cookie を確認する。
+- **session 候補を調べる** — framework の既定名や汎用名による候補と根拠を確認する。
+- **スクリプトへつなぐ** — 人向けの表示と JSON / NDJSON を用途で選ぶ。
+
+```bash
+seshpeek tabs
+seshpeek urls
+seshpeek session --pick
+seshpeek cookies https://example.test/ --name sessionid
+seshpeek session https://example.test/ --json --redact
+```
+
+## 設計の特徴と限界
+
+- **native C17** — CLI / TUI に Python runtime や外部 picker は不要。
+- **読み取りと判定を分離** — session 候補はログイン成立の証明ではありません。
+- **scope を保持** — 同名 Cookie を一つの辞書に潰さず、不明な情報を推測で埋めません。
+- **型のある判定処理** — session domain の状態と所有権を明示し、JSON は境界で扱います。
+- **通常開発は短い導線** — clone 後の tests は `./dev test`。厳密な SHA 固定は CI / 配布側の責務です。
+
+`fetch` は抽出です。認証 HTTP request、token refresh、DOM / browser storage の取得は行いません。
+offline データは disk に保存された範囲だけで、private / memory-only / 未flush の状態を含むとは限りません。
+内部の型と JSON の移行境界は [Architecture](ARCHITECTURE.md) に記載しています。
+
+## インストール
+
+### Linux x86_64 — 公開最新版
 
 ```bash
 curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
 sh seshpeek-install.sh --prefix "$HOME/.local" --path auto --shell bash
 export PATH="$HOME/.local/bin:$PATH"
-seshpeek --help
 seshui
 ```
 
-要：Linux 5.3+・curl・GNU 系ツール・flock・timeout。
-
-### Linux — ソースからビルド
-
-<details>
-<summary>先に入れるパッケージ（自分の distro を選択）</summary>
-
-**Debian / Ubuntu**
-
-```bash
-sudo apt-get update
-sudo apt-get install git build-essential cmake ninja-build pkg-config \
-  libsqlite3-dev liblz4-dev libjansson-dev libcurl4-openssl-dev \
-  libssl-dev libglib2.0-dev
-```
-
-**Fedora**
-
-```bash
-sudo dnf install git gcc cmake ninja-build pkgconf-pkg-config sqlite-devel \
-  lz4-devel jansson-devel libcurl-devel openssl-devel glib2-devel
-```
-
-**Alpine**（community 有効）
-
-```bash
-sudo apk add git build-base cmake ninja-build pkgconf sqlite-dev lz4-dev \
-  jansson-dev curl-dev openssl-dev glib-dev
-```
-
-</details>
-
-```bash
-git clone https://github.com/Captain0hamu/seshpeek.git
-cd seshpeek
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build build && cmake --install build --prefix "$HOME/.local"
-export PATH="$HOME/.local/bin:$PATH"; seshui
-```
-
-### macOS — ソースからビルド（実験的）
-
-要：Command Line Tools（`xcode-select --install`）・[Homebrew](https://brew.sh/)。Firefox の保存済みデータのみ対応。
-
-```bash
-brew install git cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
-git clone https://github.com/Captain0hamu/seshpeek.git && cd seshpeek
-export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:\
-$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig"
-```
-
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBUILD_TESTING=OFF -DBSESS_EXPERIMENTAL_DARWIN=ON
-cmake --build build && cmake --install build --prefix "$HOME/.local"
-export PATH="$HOME/.local/bin:$PATH"
-seshui
-```
+要：Linux 5.3+、curl、GNU 系ツール、flock、timeout。
 
 ### Nix — Linux x86_64 / aarch64
 
-要：[Nix](https://nixos.org/download/)（flakes 有効）。
-
 ```bash
 nix profile install github:Captain0hamu/seshpeek
-seshpeek --help
 seshui
 ```
 
-#### 一時利用
+一時利用:
 
 ```bash
 nix run github:Captain0hamu/seshpeek -- --help
 nix run github:Captain0hamu/seshpeek#seshui
 ```
 
-### アンインストール — バイナリー導入時
+ソース build・macOS・対応範囲は [Build](BUILDING.md)、詳細操作は `seshpeek --help`。
+公開最新版と開発 branch の機能は同一とは限りません。[Releases](https://github.com/Captain0hamu/seshpeek/releases) で版を確認してください。
+
+アンインストール（上の installer を使った導入）:
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
 sh seshpeek-install.sh --prefix "$HOME/.local" --uninstall
 ```
 
-## ⌨️ 使い方
-
-### CLI
-
-```bash
-seshpeek tabs
-seshpeek session --pick
-seshpeek cookies https://example.test/ --name sessionid
-seshpeek session https://example.test/ --json --redact
-seshpeek help session
-```
-
-### TUI
-
-```bash
-seshui
-seshui --redact
-seshui --help
-```
-
-TUI のキーは `?`、CLI の詳細は `seshpeek --help`。
-
-Ubuntu 24.04 の標準 curl は WebSocket 非対応。対応版 curl または Nix を使用。
-
-## 🖥️ 対応範囲
-
-Linux x86_64 / aarch64、macOS Apple Silicon / Intel（Firefox offline のみ）。Windows 未対応。
-Chrome の鍵・暗号形式には制約があり、aarch64 の実 Chrome は未検証。
-
-## 検証・配布 tools
-
-通常 build は Python 不要。tests・監査・installer 生成・static 配布材料は
-[`verification` branch](https://github.com/Captain0hamu/seshpeek/tree/verification) に分離。
-CI は [`verification.json`](verification.json) の固定 tools SHA で対象 commit を検証します。
-
-[MIT License](LICENSE) · [Releases](https://github.com/Captain0hamu/seshpeek/releases)
+[MIT License](LICENSE)

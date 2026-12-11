@@ -9,8 +9,10 @@ pyte で解釈して Pillow で描画したもの。UI のモックや架空の�
 ## 実測した対象
 
 - 2026-12-12、Linux/NixOS x86_64、native C17 Release build。
-- Source: `a7f2273fc6704e5faa184e59f4cbcd1e77fb74e0`、実行結果 `seshpeek 0.4.1`。
-  今後の統合 UI、公開 v0.5.0、別 OS の映像ではない。
+- Source: `7249008e544e9e7bf50f201c342e4b4da6844cb6` ベースの作業 tree
+  （進行中の typed-session / CMake 差分を含む）、実行結果 `seshpeek 0.5.1`。
+  公開前 candidate の実測であり、公開 v0.5.0 / 別 OS の映像ではない。
+  録画 build の binary hash は `tui.json` に記録。配布 binary との byte 同一性は主張しない。
 - Generator/tests: verification commit `ab3f638` の `tools/demo.py` / `tests/test_demo.py`。
 - nixpkgs: `e713fda5ec9fad59317d86214b1ee646a11896ea`（source の flake.lock）。
   Python 3.14.10 / pyte 0.8.2 / Pillow 13.0.0 / DejaVu Sans Mono 2.37。
@@ -36,22 +38,12 @@ verification の `test_demo.py` は実 PTY/GIF、interactive の `q` / SIGTERM �
 
 ## 再生成
 
-Source checkout の root で実行する。`TOOLS` は上記 verification checkout の絶対パス。
-binary は自分でこの source から build する。既存の browser profile は一切不要。
+Source checkout の root で実行する。Nix が必要。検証 tools / 描画依存 / font は自動取得する。
+既存の browser profile は一切不要。
 
 ```sh
-TOOLS=/absolute/path/to/verification-checkout
-nix develop --command cmake -S . -B /tmp/opencode/demo-build -G Ninja -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
-nix develop --command cmake --build /tmp/opencode/demo-build
-
-FONT_ROOT=$(nix build --no-link --print-out-paths --impure --expr '(builtins.getFlake (toString ./.)).inputs.nixpkgs.legacyPackages.${builtins.currentSystem}.dejavu_fonts')
-nix shell --impure --expr 'let pkgs = import (builtins.getFlake (toString ./.)).inputs.nixpkgs {}; in pkgs.python3.withPackages (p: [p.pyte p.pillow])' --command \
-  python3 "$TOOLS/tools/demo.py" --binary /tmp/opencode/demo-build/seshpeek \
-  --font "$FONT_ROOT/share/fonts/truetype/DejaVuSansMono.ttf" --output "$PWD/assets/demo/tui.gif"
-
-nix shell --impure --expr 'let pkgs = import (builtins.getFlake (toString ./.)).inputs.nixpkgs {}; in pkgs.python3.withPackages (p: [p.pyte p.pillow])' --command \
-  env DEMO_BINARY=/tmp/opencode/demo-build/seshpeek DEMO_FONT="$FONT_ROOT/share/fonts/truetype/DejaVuSansMono.ttf" \
-  python3 -m unittest discover -s "$TOOLS/tests" -p test_demo.py -v
+./dev test --nix --test integration
+./dev demo --nix -- --binary build-dev/nix/normal/seshpeek --output assets/demo/tui.gif
 ```
 
 Pillow / pyte は開発用だけで、native binary の runtime 依存ではない。
@@ -62,9 +54,9 @@ GIF や PTY hash が毎回一致するという意味での bit-for-bit 再現�
 ## 手元で操作する
 
 ```sh
-python3 "$TOOLS/tools/demo.py" --binary /tmp/opencode/demo-build/seshpeek --run
+./dev demo --nix -- --binary build-dev/nix/normal/seshpeek --run
 ```
 
-こちらは Python 標準 library のみ。終了・捕捉可能な signal で自分の子 process を回収し、
+interactive generator 自体は Python 標準 library のみ。終了・捕捉可能な signal で自分の子 process を回収し、
 一時 fixture を削除する。録画には `--output /absolute/path/to/tui.gif` を使う。
 `--run` と `--output` は同時指定できない。
