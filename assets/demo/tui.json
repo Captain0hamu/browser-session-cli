@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "fixture": "synthetic Firefox; .test only; DUMMY/TEST values",
+  "fixture_payload_sha256": "0914ad60937da938a0fb1209904c19df5eef81ee5644e34ba64f0ad0c6eef137",
+  "generator_sha256": "0ae5c352a6dd0e830827e69334ff922699e23ae2303d49cb49033a63c614ea79",
+  "binary_sha256": "96b1f3fd15613de803e830ecfddd6c485e50fb27c0900232e53b463dd5d865df",
+  "gif_sha256": "1d695f98665276e73b72b801f4e0fa96e4f695a3a33a86bb4f39aa3af528df0f",
+  "font_file": "/nix/store/nq6mpmxaqgkr374a3sxhlf1h9jsy2rgh-dejavu-fonts-2.37/share/fonts/truetype/DejaVuSansMono.ttf",
+  "font_sha256": "9d9bfebceb1c3f6f4ad383ded568a6926086208f43f7f92f92f7e93a1383fa38",
+  "columns": 106,
+  "rows": 32,
+  "cell_pixels": [
+    10,
+    21
+  ],
+  "padding_pixels": 18,
+  "dependencies": {
+    "pyte": "0.8.2",
+    "Pillow": "13.0.0"
+  },
+  "pty_bytes_sha256": "07063cd01cd481b8d49ce915555457bf579bb1e69be7d304e3afde6295e33b1f",
+  "redaction": "--redact; dummy values absent from PTY bytes",
+  "command": [
+    "seshpeek",
+    "tui",
+    "--profile",
+    "<owned synthetic fixture>",
+    "--redact",
+    "--color",
+    "always"
+  ],
+  "quit_key_hex": "71",
+  "exit_code": 0,
+  "terminal_restored": true,
+  "frames": [
+    {
+      "keys_hex": "",
+      "acknowledgement": "Tabs:",
+      "selected": "Project dashboard",
+      "duration_ms": 1700,
+      "screen_sha256": "8b0b136c73dc287cc579382aa332317928c5c1d7859fa242ba9335c0a72c5f68"
+    },
+    {
+      "keys_hex": "6a",
+      "acknowledgement": "Tabs:",
+      "selected": "Developer guide",
+      "duration_ms": 900,
+      "screen_sha256": "6b0f480006f93238801f979040194c6a52bc40e23a82e1652dfabbae64fe034d"
+    },
+    {
+      "keys_hex": "6b",
+      "acknowledgement": "Tabs:",
+      "selected": "Project dashboard",
+      "duration_ms": 800,
+      "screen_sha256": "8b0b136c73dc287cc579382aa332317928c5c1d7859fa242ba9335c0a72c5f68"
+    },
+    {
+      "keys_hex": "0d",
+      "acknowledgement": "Choose extraction item",
+      "selected": null,
+      "duration_ms": 1300,
+      "screen_sha256": "8993d28f4e81e5e60f76c51dc0dc1b85eb54dc9b6b925b19068e37934a6e987c"
+    },
+    {
+      "keys_hex": "6a",
+      "acknowledgement": "Choose extraction item",
+      "selected": "Session candidates",
+      "duration_ms": 1000,
+      "screen_sha256": "aae42d98466eded7629ca49f9516d914fc08c674dfb14c06ff5ad3e118bd250f"
+    },
+    {
+      "keys_hex": "0d",
+      "acknowledgement": "Result [REDACTED]",
+      "selected": null,
+      "duration_ms": 2000,
+      "screen_sha256": "c0cf814a14e2469d14e25c406b0c3553cb9334d9c8d9f17e88a3897b11138f8a"
+    },
+    {
+      "keys_hex": "6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a6a",
+      "acknowledgement": "Result [REDACTED]",
+      "selected": null,
+      "duration_ms": 2400,
+      "screen_sha256": "f5c8f1ae3512ebc551b878d2a6cda51824cdc30811ee753e71c500bcf35dd3c4"
+    },
+    {
+      "keys_hex": "68",
+      "acknowledgement": "Choose extraction item",
+      "selected": null,
+      "duration_ms": 900,
+      "screen_sha256": "65eb4fdf2d29cf7a5ee16a4347ee7268a6c0f9090cd515a43f7c0c23309cfd6c"
+    },
+    {
+      "keys_hex": "68",
+      "acknowledgement": "Tabs:",
+      "selected": "Project dashboard",
+      "duration_ms": 900,
+      "screen_sha256": "dd9887f53fcdf8549f18234fca324205e8fceb9eb9f5db87c794c385457702e0"
+    },
+    {
+      "keys_hex": "3f",
+      "acknowledgement": "Help / key bindings",
+      "selected": null,
+      "duration_ms": 2200,
+      "screen_sha256": "7ca04764679b0b26fbe44fbe6096172600d86ce28066f66f63b348d745aedcb2"
+    },
+    {
+      "keys_hex": "3f",
+      "acknowledgement": "Tabs:",
+      "selected": "Project dashboard",
+      "duration_ms": 1100,
+      "screen_sha256": "dd9887f53fcdf8549f18234fca324205e8fceb9eb9f5db87c794c385457702e0"
+    }
+  ]
+}
