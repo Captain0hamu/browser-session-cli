@@ -17,22 +17,22 @@ permissions:
   contents: read
 jobs:
   verify:
-    uses: Captain0hamu/seshpeek/.github/workflows/verify-source.yml@6c9ca82492d8fa0dc6c20c1a23d66ea3fb8d5df6
+    uses: Captain0hamu/seshpeek/.github/workflows/verify-source.yml@a424104e1e2101500c81c5c743297411e48a4674
     with:
       source_repository: ${{ github.repository }}
       source_sha: ${{ github.sha }}
-      verification_sha: 6c9ca82492d8fa0dc6c20c1a23d66ea3fb8d5df6
+      verification_sha: a424104e1e2101500c81c5c743297411e48a4674
       prepare_release: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
     needs: verify
     permissions:
       contents: write
-    uses: Captain0hamu/seshpeek/.github/workflows/publish-assets.yml@6c9ca82492d8fa0dc6c20c1a23d66ea3fb8d5df6
+    uses: Captain0hamu/seshpeek/.github/workflows/publish-assets.yml@a424104e1e2101500c81c5c743297411e48a4674
     with:
       source_repository: ${{ github.repository }}
       source_sha: ${{ github.sha }}
-      verification_sha: 6c9ca82492d8fa0dc6c20c1a23d66ea3fb8d5df6
+      verification_sha: a424104e1e2101500c81c5c743297411e48a4674
       source_tag: ${{ github.ref_name }}
       release_asset_name: ${{ needs.verify.outputs.release_asset_name }}
       latest: ${{ inputs.latest }}
