@@ -175,7 +175,8 @@ include("${BSESS_VERIFICATION_DIR}/cmake/register_tests.cmake")
         self.env["PATH"] = str(bin_dir) + os.pathsep + self.env["PATH"]
         argv = json.loads(self.dev("test", "--nix", "--verification",
                                   str(self.verification), "--test", "tui").stdout)
-        self.assertEqual(argv[:3], ["develop", f"path:{self.verification}#tests", "-c"])
+        self.assertEqual(argv[:4], ["develop", f"path:{self.verification}#tests",
+                                   "--no-write-lock-file", "-c"])
         self.assertNotIn("--override-input", argv)
         self.assertEqual(argv[argv.index("--test") + 1], "tui")
 
