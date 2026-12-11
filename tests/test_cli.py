@@ -12,7 +12,9 @@ import tempfile
 import time
 import unittest
 
-BINARY = str(Path(sys.argv.pop(1)).resolve())
+# Preserve the invoked installation's bin directory: installed entrypoints may
+# be symlinks into a versioned payload that has no sibling seshui alias.
+BINARY = str(Path(sys.argv.pop(1)).absolute())
 
 
 def mozlz4(value):
@@ -191,6 +193,19 @@ class CLI(unittest.TestCase):
         self.db.commit()
         self.run_cli("-b", "firefox", "--profile", str(self.profile),
                      "--url", "https://example.test/", "-ac", code=3)
+
+    def test_offline_formal_id_requires_exact_generation_and_nonzero_coordinates(self):
+        tab = json.loads(self.run_cli("tabs", "--profile", str(self.profile), "--json").stdout)[0]
+        prefix, window, index = tab["id"].rsplit(":", 2)
+        self.assertEqual((window, index), ("1", "1"))
+        self.assertTrue(tab["id"].startswith(tab["generation"]))
+        for invalid in (prefix + ":0:1", prefix + ":1:0", prefix + ":1:1:1",
+                        prefix + ":01:1", prefix + ":1:01", prefix + ":+1:1",
+                        prefix + ":1:-1", prefix + "x:1:1", "1:0", "0:1"):
+            with self.subTest(target=invalid):
+                result = self.run_cli("cookies", "--profile", str(self.profile),
+                                      "--tab", invalid, "--json", code=3)
+                self.assertEqual(result.stdout, "")
 
     def test_private_new_file_output(self):
         output = self.root / "result.json"

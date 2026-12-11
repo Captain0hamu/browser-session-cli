@@ -487,6 +487,46 @@ class TUI(unittest.TestCase):
         t.send(b"q")
         t.finish(0)
 
+    def test_selected_known_context_is_forwarded_without_context_option(self):
+        self.session["windows"][0]["tabs"][0]["userContextId"] = 2
+        self.snapshot.write_bytes(mozlz4(self.session))
+        t = self.start()
+        self.tabs(t)
+        t.send(b"c")
+        t.ready("Result [REDACTED]")
+        self.assert_hidden(t)
+        self.assertNotIn(b"TEST-OTHER-CONTAINER", t.raw)
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, "TEST-OTHER-CONTAINER", forbidden=SECRETS)
+        t.send(b"q")
+        t.finish(0)
+
+    def test_explicit_url_target_does_not_bind_stale_real_tab(self):
+        t = self.start()
+        self.tabs(t)
+        # A typed URL is a new explicit scope, not authorization from the old
+        # tab selection or its cache/generation. The old formal ID is now stale.
+        self.session["windows"][0]["tabs"][0]["entries"][0]["url"] = "https://other.test/changed"
+        self.snapshot.write_bytes(mozlz4(self.session))
+        t.send(b"u")
+        t.ready("Enter URL scope")
+        t.send(b"https://example.test/app/page\r")
+        t.ready("Explicit URL scope")
+        t.send(b"ll")
+        t.ready("Result [REDACTED]")
+        t.expect(lambda s: '"url"' in s and "Explicit URL scope" in s,
+                 "explicit URL metadata")
+        self.assertNotIn('"generation"', t.screen)
+        t.send(b"c")
+        t.ready("Result [REDACTED]")
+        self.assert_hidden(t)
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, "TEST-SESSION-ONLY")
+        t.send(b"q")
+        t.finish(0)
+
     def test_url_editor_validation_editing_arrows_cancel_and_scope(self):
         t = self.start()
         self.tabs(t)
@@ -835,6 +875,29 @@ finally:
         # The backend must override argv[0] even when the actual ELF is named
         # seshui, not merely when that name is an alias to another executable.
         self.direct_entry_flow(executable)
+
+    def test_installed_symlink_entrypoints_preserve_invocation_directory(self):
+        prefix = self.root / "synthetic-install"
+        payload = prefix / "share" / "seshpeek" / "synthetic-version" / "seshpeek"
+        payload.parent.mkdir(parents=True)
+        shutil.copy2(BINARY, payload)
+        bindir = prefix / "bin"
+        bindir.mkdir()
+        for name in ("seshpeek", "seshui"):
+            (bindir / name).symlink_to(payload)
+        invoked = bindir / "seshpeek"
+        # Exercise the exact test_cli import used by test_tui, then the existing
+        # direct-entry PTY flow. No alias exists in the versioned payload.
+        probe = subprocess.run([sys.executable, "-c",
+            "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+            "import test_cli; print(test_cli.BINARY)", str(Path(__file__).parent), str(invoked)],
+            env=self.env, capture_output=True, text=True, timeout=8)
+        self.assertEqual(probe.returncode, 0)
+        self.assertEqual(probe.stdout.strip(), str(invoked.absolute()))
+        result = subprocess.run([sys.executable, str(Path(__file__).absolute()), str(invoked),
+            "TUI.test_direct_seshui_alias_menu_extraction_and_completion"],
+            env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, "Installed symlink PTY flow failed: " + result.stderr)
 
     def test_redact_option_locks_value_reveal(self):
         t = self.start("--redact")

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic UX acceptance tests; no installed profiles or browsers are used."""
 import errno
+import copy
 import fcntl
 import json
 import os
@@ -348,6 +349,95 @@ class UX(unittest.TestCase):
         self.cache.rename(target)
         self.cache.symlink_to(target)
         self.command("session", "--tab", "1:1", "--context", "0", code=3)
+
+    def test_cache_requires_complete_ordered_entries_and_exact_types(self):
+        self.session_file([URL, "https://second.test/", "https://third.test/"])
+        tabs = json.loads(self.command("tabs", "--json").stdout)
+        original = json.loads(self.cache.read_text())
+        mutations = []
+        for field in ("version", "created", "profile", "context", "entries"):
+            changed = copy.deepcopy(original)
+            del changed[field]
+            mutations.append(("missing " + field, changed))
+        for field, value in (("version", "1"), ("version", True), ("created", "0"),
+                             ("created", False), ("profile", None), ("context", ""),
+                             ("context", 0), ("entries", {})):
+            changed = copy.deepcopy(original)
+            changed[field] = value
+            mutations.append(("type/scope " + field, changed))
+        # Change an unselected entry, not just the first/selected binding.
+        for field in ("ref", "id", "context", "generation"):
+            for value in (None, 0, {}, "changed"):
+                changed = copy.deepcopy(original)
+                changed["entries"][1][field] = value
+                mutations.append(("entry " + field, changed))
+            changed = copy.deepcopy(original)
+            del changed["entries"][1][field]
+            mutations.append(("entry missing " + field, changed))
+        changed = copy.deepcopy(original)
+        changed["entries"][1]["extra"] = "synthetic"
+        mutations.append(("entry extra key", changed))
+        for label, entries in (("remove", original["entries"][:-1]),
+                               ("add", original["entries"] + [original["entries"][-1]]),
+                               ("reorder", [original["entries"][0],
+                                            original["entries"][2], original["entries"][1]])):
+            mutations.append((label, dict(original, entries=entries)))
+        for label, changed in mutations:
+            with self.subTest(mutation=label):
+                self.cache.write_text(json.dumps(changed))
+                self.command("cookies", "--tab", tabs[0]["ref"], code=3)
+        self.cache.write_text(json.dumps(original))
+        self.assertEqual(json.loads(self.command("cookies", "--tab", tabs[0]["ref"],
+                                                "--json").stdout)["count"], 4)
+
+    def test_cache_context_is_literal_and_formal_id_has_no_ttl(self):
+        tabs = json.loads(self.command("tabs", "--context", "0", "--json").stdout)
+        self.command("cookies", "--tab", tabs[0]["ref"], "--context", "00", code=3)
+        cache = json.loads(self.cache.read_text())
+        self.cache.write_text(json.dumps(dict(cache, created=int(time.time()) - 3600)))
+        self.command("cookies", "--tab", tabs[0]["ref"], "--context", "0", code=3)
+        self.assertEqual(json.loads(self.command("cookies", "--tab", tabs[0]["id"],
+            "--context", "0", "--json").stdout)["count"], 4)
+        self.cache.unlink()
+        self.command("urls", "--tab", tabs[0]["id"])
+
+    def test_cache_ttl_300_is_inclusive_and_future_is_refused(self):
+        tab = json.loads(self.command("tabs", "--json").stdout)[0]
+        cache = json.loads(self.cache.read_text())
+        # No clock injection into production: accept a measurement only when
+        # the entire subprocess ran in the same wall-clock second.
+        for age, expected in ((300, 0), (301, 3), (-30, 3)):
+            for attempt in range(8):
+                while time.time() % 1 > 0.2:
+                    time.sleep(0.01)
+                now = int(time.time())
+                self.cache.write_text(json.dumps(dict(cache, created=now - age)))
+                result = subprocess.run([BINARY, "urls", "--profile", str(self.profile),
+                    "--tab", tab["ref"]], env=self.env, capture_output=True, text=True, timeout=10)
+                if int(time.time()) == now:
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    if expected:
+                        self.assertEqual(result.stdout, "")
+                    break
+            else:
+                self.fail("Could not measure TTL within one wall-clock second")
+
+    def test_picker_checks_exact_scope_before_cookie_acquisition(self):
+        self.db.close()
+        (self.profile / "cookies.sqlite").unlink()
+        os.mkfifo(self.profile / "cookies.sqlite", 0o600)
+        for label, url, context in (("fragment", URL + "#changed", 0),
+                                    ("query", URL + "?changed=1", 0),
+                                    ("context", URL, 2), ("generation", URL, 0)):
+            with self.subTest(change=label):
+                self.session_file()
+                code, output, terminal = self.terminal(
+                    ["cookies", "--profile", str(self.profile), "--pick", "--json"],
+                    [(lambda: self.session_file([url], context=context), b"1\n")])
+                self.assertEqual(code, 3, terminal)
+                self.assertEqual(output, "")
+                for secret in SECRETS:
+                    self.assertNotIn(secret, terminal)
 
     def test_human_headings_and_control_escaping(self):
         self.session_file(title="日本語 🦊\x1b]0;INJECTED\x07\nFAKE\r\t\u0085")
