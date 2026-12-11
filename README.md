@@ -7,9 +7,21 @@
 
 ブラウザーのタブ・Cookie・認証候補を調べる C17 製 CLI `seshpeek` / TUI `seshui`。
 
-**0.5.0 release candidate：`feature/lean-native`。** 本体は native ELF。Python・Firefox・geckodriver・shell wrapper を同梱しない。
+**0.5.0：`feature/lean-native`。** 本体は native ELF。Python・Firefox・geckodriver・shell wrapper を同梱しない。
 
 ## 📦 インストール
+
+### Linux x86_64 — 公開バイナリー（Bash）
+
+```bash
+curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
+sh seshpeek-install.sh --prefix "$HOME/.local" --path auto --shell bash
+export PATH="$HOME/.local/bin:$PATH"
+seshpeek --help
+seshui
+```
+
+要：Linux 5.3+・curl・GNU 系ツール・flock・timeout。
 
 ### Nix — Linux x86_64 / aarch64
 
