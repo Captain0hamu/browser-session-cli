@@ -1,0 +1,134 @@
+name: publish-exact-source-assets
+on:
+  workflow_call:
+    inputs:
+      source_repository:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+      verification_sha:
+        type: string
+        required: true
+      source_tag:
+        type: string
+        required: true
+      release_asset_name:
+        type: string
+        required: true
+      latest:
+        type: boolean
+        default: false
+permissions:
+  contents: write
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: publish-${{ inputs.source_repository }}-${{ inputs.source_tag }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      VERIFICATION_SHA: ${{ inputs.verification_sha }}
+      SOURCE_TAG: ${{ inputs.source_tag }}
+      RELEASE_ASSET_NAME: ${{ inputs.release_asset_name }}
+    steps:
+      - name: Require explicit immutable inputs and SHA-pair artifact
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$VERIFICATION_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          [[ "$SOURCE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$SOURCE_REPOSITORY" = "$GITHUB_REPOSITORY"
+          test "$RELEASE_ASSET_NAME" = "release-assets-$SOURCE_SHA-$VERIFICATION_SHA"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ inputs.source_repository }}
+          ref: ${{ inputs.source_sha }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.verification_sha }}
+          path: verification
+          persist-credentials: false
+      - name: Require exact peeled tag, clean source/tool checkouts and source pin
+        id: metadata
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C verification rev-parse HEAD)" = "$VERIFICATION_SHA"
+          test "$(git -C source rev-parse "refs/tags/$SOURCE_TAG^{commit}")" = "$SOURCE_SHA"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          test -z "$(git -C verification status --porcelain --untracked-files=all)"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          value = json.loads(Path('source/release.json').read_text())
+          assert value['schema_version'] == 1
+          assert re.fullmatch(r'[a-z][a-z0-9-]*', value['name'])
+          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', value['version'])
+          assert value['supported_targets'] == ['linux-x86_64']
+          assert value['repository'] == os.environ['SOURCE_REPOSITORY']
+          assert os.environ['SOURCE_TAG'] == 'v' + value['version']
+          pin = json.loads(Path('source/verification.json').read_text())
+          assert pin['schema_version'] == 1
+          assert pin['protocol'] == 1
+          assert pin['verification_commit'] == os.environ['VERIFICATION_SHA']
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('name=' + value['name'] + '\nversion=' + value['version'] + '\n')
+          PY
+          printf 'source=%s\nverification=%s\n' "$SOURCE_SHA" "$VERIFICATION_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Download only this workflow run's checked SHA-pair artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.release_asset_name }}
+          path: dist
+      - name: Validate complete asset manifest and provenance before publishing
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          root = Path('dist')
+          files = {}
+          for path in root.iterdir():
+              assert path.is_file() and not path.is_symlink(), 'Nonregular asset'
+              assert re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', path.name), 'Unsafe asset name'
+              files[path.name] = path
+          manifest = {}
+          for line in files['SHA256SUMS'].read_text().splitlines():
+              match = re.fullmatch(r'([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9_.-]*)', line)
+              assert match, 'Malformed checksum manifest'
+              checksum, name = match.groups()
+              assert name not in manifest, 'Duplicate checksum'
+              manifest[name] = checksum
+          assert set(manifest) == set(files) - {'SHA256SUMS'}, 'Incomplete asset coverage'
+          for name, checksum in manifest.items():
+              with files[name].open('rb') as stream:
+                  assert hashlib.file_digest(stream, 'sha256').hexdigest() == checksum
+          assert files['PROVENANCE.txt'].read_text() == (
+              'source=' + os.environ['SOURCE_SHA'] + '\nverification=' + os.environ['VERIFICATION_SHA'] + '\n')
+          PY
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Create fixed-tag unsigned release without overwriting existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ inputs.source_repository }}
+          RELEASE_NAME: ${{ steps.metadata.outputs.name }}
+          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
+          LATEST: ${{ inputs.latest }}
+        run: |
+          if gh release view "$SOURCE_TAG" >/dev/null 2>&1; then
+            echo 'An existing release will not be modified.' >&2
+            exit 1
+          fi
+          notes="Linux x86_64 only. Source commit: $SOURCE_SHA. Verification/tool commit: $VERIFICATION_SHA. Assets include separate application source and complete verification/relink materials. Checksums are unsigned integrity checks, not proof of signer authenticity. Browser and OS key-service requirements remain external. No other OS or architecture is claimed."
+          gh release create "$SOURCE_TAG" dist/* --verify-tag --latest="$LATEST" \
+            --title "$RELEASE_NAME $RELEASE_VERSION" --notes "$notes"

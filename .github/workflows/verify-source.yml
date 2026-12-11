@@ -1,0 +1,325 @@
+name: verify-exact-source
+on:
+  workflow_call:
+    inputs:
+      source_repository:
+        type: string
+        required: true
+      source_sha:
+        type: string
+        required: true
+      verification_sha:
+        type: string
+        required: true
+      prepare_release:
+        type: boolean
+        default: false
+    outputs:
+      release_name:
+        value: ${{ jobs.identity.outputs.release_name }}
+      release_version:
+        value: ${{ jobs.identity.outputs.release_version }}
+      release_asset_name:
+        value: ${{ jobs.identity.outputs.release_asset_name }}
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  SOURCE_SHA: ${{ inputs.source_sha }}
+  VERIFICATION_SHA: ${{ inputs.verification_sha }}
+  SESHPEEK_SOURCE_DIR: ${{ github.workspace }}/source
+  BSESS_VERIFICATION_DIR: ${{ github.workspace }}/verification
+  PYTHONPATH: ${{ github.workspace }}/verification
+  PYTHONDONTWRITEBYTECODE: '1'
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    outputs:
+      release_name: ${{ steps.metadata.outputs.release_name }}
+      release_version: ${{ steps.metadata.outputs.release_version }}
+      release_asset_name: ${{ steps.metadata.outputs.release_asset_name }}
+    steps:
+      - name: Validate immutable checkout inputs
+        env:
+          SOURCE_REPOSITORY: ${{ inputs.source_repository }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$VERIFICATION_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ inputs.source_repository }}
+          ref: ${{ inputs.source_sha }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.verification_sha }}
+          path: verification
+          persist-credentials: false
+      - name: Check clean SHA pair, source pin and metadata
+        id: metadata
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C verification rev-parse HEAD)" = "$VERIFICATION_SHA"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          test -z "$(git -C verification status --porcelain --untracked-files=all)"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          pin = json.loads(Path('source/verification.json').read_text())
+          assert pin['schema_version'] == 1
+          assert pin['protocol'] == 1
+          assert pin['verification_commit'] == os.environ['VERIFICATION_SHA']
+          value = json.loads(Path('source/release.json').read_text())
+          assert value['schema_version'] == 1
+          assert re.fullmatch(r'[a-z][a-z0-9-]*', value['name'])
+          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', value['version'])
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('release_name=' + value['name'] + '\n')
+              output.write('release_version=' + value['version'] + '\n')
+              output.write('release_asset_name=release-assets-' + os.environ['SOURCE_SHA'] + '-' + os.environ['VERIFICATION_SHA'] + '\n')
+          PY
+          printf 'source=%s\nverification=%s\n' "$SOURCE_SHA" "$VERIFICATION_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+  native:
+    needs: identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ inputs.source_repository }}
+          ref: ${{ inputs.source_sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.verification_sha }}
+          path: verification
+          persist-credentials: false
+      - name: Record clean exact inputs
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C verification rev-parse HEAD)" = "$VERIFICATION_SHA"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          test -z "$(git -C verification status --porcelain --untracked-files=all)"
+          printf 'source=%s\nverification=%s\n' "$SOURCE_SHA" "$VERIFICATION_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          work=$(mktemp -d /tmp/sp.XXXXXXXX)
+          echo "TMPDIR=$work" >> "$GITHUB_ENV"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Release C17 and synthetic tests
+        run: |
+          nix develop ./verification#tests --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file -c \
+            python3 verification/tools/verify-source.py --source source --source-sha "$SOURCE_SHA" --verification-sha "$VERIFICATION_SHA" --build "$RUNNER_TEMP/build-release" --mode tests
+      - name: ASAN C17 and synthetic tests
+        run: |
+          nix develop ./verification#tests --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file -c \
+            python3 verification/tools/verify-source.py --source source --source-sha "$SOURCE_SHA" --verification-sha "$VERIFICATION_SHA" --build "$RUNNER_TEMP/build-asan" --mode tests --sanitize
+      - name: Main default is an unwrapped native ELF
+        run: |
+          nix build ./source --no-write-lock-file --out-link "$RUNNER_TEMP/native-result"
+          name=$(python3 -c 'import json; print(json.load(open("source/release.json"))["name"])')
+          binary="$RUNNER_TEMP/native-result/bin/$name"
+          test "$(od -An -tx1 -N4 "$binary" | tr -d ' \n')" = 7f454c46
+          "$binary" --version
+      - name: Preserve exact-pair native test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-${{ inputs.source_sha }}-${{ inputs.verification_sha }}
+          path: |
+            ${{ runner.temp }}/build-*/verification-evidence.json
+            ${{ runner.temp }}/build-*/ctest-results.xml
+            ${{ runner.temp }}/build-*/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+  portability:
+    needs: identity
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        distro: [ubuntu, fedora, alpine]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ inputs.source_repository }}
+          ref: ${{ inputs.source_sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.verification_sha }}
+          path: verification
+          persist-credentials: false
+      - name: Record clean exact inputs
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C verification rev-parse HEAD)" = "$VERIFICATION_SHA"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          test -z "$(git -C verification status --porcelain --untracked-files=all)"
+          printf 'source=%s\nverification=%s\n' "$SOURCE_SHA" "$VERIFICATION_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Native two-tree container gate
+        env:
+          DISTRO: ${{ matrix.distro }}
+          TMPDIR: ${{ runner.temp }}/portability
+        run: sh verification/tools/test-distros.sh "$DISTRO"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: portability-${{ matrix.runner }}-${{ matrix.distro }}-${{ inputs.source_sha }}-${{ inputs.verification_sha }}
+          path: ${{ runner.temp }}/portability/distro-*/logs/
+          if-no-files-found: warn
+  darwin:
+    needs: identity
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ inputs.source_repository }}
+          ref: ${{ inputs.source_sha }}
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.verification_sha }}
+          path: verification
+          persist-credentials: false
+      - name: Record clean exact native inputs
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C verification rev-parse HEAD)" = "$VERIFICATION_SHA"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          test -z "$(git -C verification status --porcelain --untracked-files=all)"
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          printf 'source=%s\nverification=%s\n' "$SOURCE_SHA" "$VERIFICATION_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          sw_vers
+          clang --version
+          xcrun --show-sdk-version
+      - run: brew install cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
+      - name: Native offline CTests and installed offline/PTY tests
+        run: |
+          PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig"
+          export PKG_CONFIG_PATH
+          build="$RUNNER_TEMP/build-darwin"
+          cmake -S source -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON -DBSESS_EXPERIMENTAL_DARWIN=ON -DBSESS_VERIFICATION_DIR="$BSESS_VERIFICATION_DIR"
+          cmake --build "$build"
+          ctest --test-dir "$build" --output-on-failure --no-tests=error
+          prefix="$RUNNER_TEMP/install"
+          cmake --install "$build" --prefix "$prefix"
+          export PATH="$prefix/bin:$PATH"
+          name=$(python3 -c 'import json; print(json.load(open("source/release.json"))["name"])')
+          test "$(command -v "$name")" = "$prefix/bin/$name"
+          "$name" --version
+          INSTALL_PREFIX="$prefix" python3 - <<'PY'
+          import json, os, shutil, subprocess
+          from pathlib import Path
+          value = json.loads(Path('source/release.json').read_text())
+          prefix = Path(os.environ['INSTALL_PREFIX'])
+          for key in ('name', 'legacy_name', 'tui_name'):
+              name = value.get(key)
+              if not name:
+                  continue
+              assert shutil.which(name) == str(prefix / 'bin' / name)
+              assert subprocess.check_output([name, '--version'], text=True) == value['name'] + ' ' + value['version'] + '\n'
+              for completion in (prefix / 'share/bash-completion/completions' / name,
+                                 prefix / 'share/zsh/site-functions' / ('_' + name),
+                                 prefix / 'share/fish/vendor_completions.d' / (name + '.fish')):
+                  assert completion.stat().st_size > 0
+          PY
+          python3 verification/tests/test_darwin_offline.py "$prefix/bin/$name"
+          python3 verification/tests/test_tui.py "$prefix/bin/$name"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: darwin-${{ matrix.arch }}-${{ inputs.source_sha }}-${{ inputs.verification_sha }}
+          path: ${{ runner.temp }}/build-darwin/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+  portable:
+    needs: identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ inputs.source_repository }}
+          ref: ${{ inputs.source_sha }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ inputs.verification_sha }}
+          path: verification
+          persist-credentials: false
+      - name: Record clean exact inputs
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C verification rev-parse HEAD)" = "$VERIFICATION_SHA"
+          test -z "$(git -C source status --porcelain --untracked-files=all)"
+          test -z "$(git -C verification status --porcelain --untracked-files=all)"
+          printf 'source=%s\nverification=%s\n' "$SOURCE_SHA" "$VERIFICATION_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Build external-tools portable derivation
+        run: |
+          nix build ./verification#portable --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file --out-link "$RUNNER_TEMP/result-portable"
+      - name: Inspect ELF, export recorded inputs and verify relinking
+        run: |
+          name=$(python3 -c 'import json; print(json.load(open("source/release.json"))["name"])')
+          binary="$RUNNER_TEMP/result-portable/bin/$name"
+          readelf -h -l -d "$binary" > "$RUNNER_TEMP/portable-elf.txt"
+          cat "$RUNNER_TEMP/portable-elf.txt"
+          grep -q 'Advanced Micro Devices X86-64' "$RUNNER_TEMP/portable-elf.txt"
+          if grep -E 'INTERP|\(NEEDED\)|\(RUNPATH\)|\(RPATH\)' "$RUNNER_TEMP/portable-elf.txt"; then exit 1; fi
+          python3 verification/tests/test_cli.py "$binary"
+          nix develop ./verification#tests --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file -c \
+            python3 verification/tools/export-portable.py "$RUNNER_TEMP/result-portable" "$RUNNER_TEMP/materials"
+          python3 - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'verification/tools')
+          from materials_context import validate_provenance
+          value = validate_provenance(Path(os.environ['RUNNER_TEMP']) / 'materials')
+          assert value['application']['revision'] == os.environ['SOURCE_SHA']
+          assert value['verification']['revision'] == os.environ['VERIFICATION_SHA']
+          PY
+          nix develop ./verification#tests --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file -c \
+            sh "$RUNNER_TEMP/materials/verify-relink.sh" "$name"
+      - name: Assemble source-only archive and unsigned checked assets
+        env:
+          RELEASE_NAME: ${{ needs.identity.outputs.release_name }}
+          RELEASE_VERSION: ${{ needs.identity.outputs.release_version }}
+        run: |
+          python3 verification/tools/build-release.py --source-dir source --binary "$RUNNER_TEMP/result-portable/bin/$RELEASE_NAME" --materials "$RUNNER_TEMP/materials" --output dist
+          git -C source archive --format=tar --prefix="$RELEASE_NAME-$RELEASE_VERSION/" "$SOURCE_SHA" | gzip -n > "dist/$RELEASE_NAME-$RELEASE_VERSION-source.tar.gz"
+          printf 'source=%s\nverification=%s\n' "$SOURCE_SHA" "$VERIFICATION_SHA" > dist/PROVENANCE.txt
+          (cd dist && sha256sum "$RELEASE_NAME-$RELEASE_VERSION-source.tar.gz" PROVENANCE.txt >> SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Preserve this run's SHA-pair assets only on request
+        if: inputs.prepare_release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ needs.identity.outputs.release_asset_name }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
