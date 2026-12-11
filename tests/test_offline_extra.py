@@ -24,7 +24,10 @@ int main(int argc, char **argv) {
     json_t *result = NULL, *source = NULL;
     if (argc < 2) return 2;
     if (!strcmp(argv[1], "profiles")) result = bs_ff_profiles(&e);
-    else if (!strcmp(argv[1], "profile")) {
+    else if (!strcmp(argv[1], "default")) {
+        char *path = bs_ff_default_profile(&e);
+        if (path) { result = json_string(path); free(path); }
+    } else if (!strcmp(argv[1], "profile")) {
         char *path = bs_ff_profile(argc > 2 ? argv[2] : NULL, &e);
         if (path) { result = json_string(path); free(path); }
     } else if (!strcmp(argv[1], "tabs")) result = bs_ff_tabs(argv[2], &e);
@@ -159,6 +162,17 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(self.command("profile"), str(self.profile))
         self.assertEqual(self.command("profile", "Profile1"), str(self.profile))
         self.assertEqual(self.command("profile", "alias"), str(self.profile))
+
+    def test_install_section_selects_firefox_default(self):
+        other = self.profile.parent / "other"
+        other.mkdir()
+        (self.profile.parent / "profiles.ini").write_text(
+            "[Profile0]\nName=synthetic\nIsRelative=1\nPath=synthetic.default\n"
+            "[Profile1]\nName=other\nIsRelative=1\nPath=other\nDefault=1\n"
+            "[Install4F96D1932A9F858E]\nDefault=synthetic.default\nLocked=1\n")
+        profiles = {p["name"]: p["default"] for p in self.command("profiles")}
+        self.assertEqual(profiles, {"synthetic": True, "other": False})
+        self.assertEqual(self.command("default"), str(self.profile))
 
     def test_tabs_history_index_and_generation(self):
         path = self.session()

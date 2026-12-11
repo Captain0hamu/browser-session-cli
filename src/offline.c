@@ -102,6 +102,29 @@ static bool add_profile(json_t *profiles, const char *root, const char *section,
     return true;
 }
 
+static bool add_install_default(json_t *defaults, const char *root, const char *path, bs_error *e)
+{
+    if (!*path)
+        return true;
+    char *full = *path == '/' ? strdup(path) : join_path(root, path);
+    if (!full) {
+        bs_fail(e, BS_IO, "Out of memory");
+        return false;
+    }
+    char *resolved = realpath(full, NULL);
+    if (resolved) {
+        free(full);
+        full = resolved;
+    }
+    json_t *item = json_string(full);
+    free(full);
+    if (!item || json_array_append_new(defaults, item)) {
+        bs_fail(e, BS_IO, "Out of memory");
+        return false;
+    }
+    return true;
+}
+
 static bool read_registry(json_t *profiles, const char *root, bs_error *e)
 {
     char *path = join_path(root, "profiles.ini");
@@ -118,9 +141,16 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
         return false;
     }
     char line[8192];
-    size_t total = 0;
+    size_t total = 0, first = json_array_size(profiles);
+    json_t *installs = json_array();
+    if (!installs) {
+        fclose(f);
+        bs_fail(e, BS_IO, "Out of memory");
+        return false;
+    }
     char section[256] = "", name[1024] = "", value[4096] = "";
     bool relative = true, is_default = false, ok = true, active = false;
+    bool install_active = false;
     while (fgets(line, sizeof(line), f)) {
         size_t n = strlen(line);
         total += n;
@@ -136,12 +166,17 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
                 ok = false;
                 break;
             }
+            if (install_active && !add_install_default(installs, root, value, e)) {
+                ok = false;
+                break;
+            }
             char *end = strchr(s, ']');
             active = end && !strncmp(s + 1, "Profile", 7);
+            install_active = end && !strncmp(s + 1, "Install", 7);
             section[0] = name[0] = value[0] = 0;
             relative = true;
             is_default = false;
-            if (active) {
+            if (active || install_active) {
                 *end = 0;
                 if (strlen(s + 1) >= sizeof(section)) {
                     bs_fail(e, BS_SOURCE, "Profile ID is too long");
@@ -152,13 +187,24 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
             }
             continue;
         }
-        if (!active || *s == ';' || *s == '#')
+        if ((!active && !install_active) || *s == ';' || *s == '#')
             continue;
         char *eq = strchr(s, '=');
         if (!eq)
             continue;
         *eq++ = 0;
         char *key = trim(s), *v = trim(eq);
+        if (install_active) {
+            if (!strcmp(key, "Default")) {
+                if (strlen(v) >= sizeof(value)) {
+                    bs_fail(e, BS_SOURCE, "Profile registry value is too long");
+                    ok = false;
+                    break;
+                }
+                strcpy(value, v);
+            }
+            continue;
+        }
         char *dest = NULL;
         size_t max = 0;
         if (!strcmp(key, "Name")) {
@@ -188,7 +234,44 @@ static bool read_registry(json_t *profiles, const char *root, bs_error *e)
     }
     if (ok && active)
         ok = add_profile(profiles, root, section, name, value, relative, is_default, e);
+    if (ok && install_active)
+        ok = add_install_default(installs, root, value, e);
     fclose(f);
+    size_t last = json_array_size(profiles), matched = 0;
+    if (ok && json_array_size(installs) > 0) {
+        for (size_t i = first; i < last; ++i) {
+            json_t *record = json_array_get(profiles, i);
+            size_t j;
+            json_t *want;
+            json_array_foreach(installs, j, want)
+            {
+                if (!strcmp(bs_str(record, "path"), json_string_value(want))) {
+                    ++matched;
+                    break;
+                }
+            }
+        }
+    }
+    /* Modern Firefox records the active profile in an [Install...] section.
+     * That selection takes precedence over legacy Default=1 profile flags. */
+    if (ok && matched > 0) {
+        for (size_t i = first; i < last; ++i) {
+            json_t *record = json_array_get(profiles, i);
+            const char *record_path = bs_str(record, "path");
+            size_t j;
+            json_t *want;
+            bool selected = false;
+            json_array_foreach(installs, j, want)
+            {
+                if (!strcmp(record_path, json_string_value(want))) {
+                    selected = true;
+                    break;
+                }
+            }
+            json_object_set_new(record, "default", json_boolean(selected));
+        }
+    }
+    json_decref(installs);
     return ok;
 }
 
