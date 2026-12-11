@@ -3,17 +3,19 @@
 ![seshpeek — purple terminal wordmark with an angular bracketed eye](assets/brand/logo.svg)
 
 [![CI](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml/badge.svg)](https://github.com/Captain0hamu/seshpeek/actions/workflows/ci.yml)
-[![Release: 0.4.0](https://img.shields.io/badge/release-0.4.0-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.4.0)
+[![Release: 0.4.1](https://img.shields.io/badge/release-0.4.1-384b68.svg)](https://github.com/Captain0hamu/seshpeek/releases/tag/v0.4.1)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ブラウザーのタブ・Cookie・認証候補を調べる C17 製 CLI `seshpeek` / TUI `seshui`。
+
+**0.4.x 保守版。** 最新系列は [0.5.0](https://github.com/Captain0hamu/seshpeek/releases/latest)。
 
 ## 📦 インストール
 
 ### Linux x86_64 — バイナリー（Bash）
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
+curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.1/install.sh
 sh seshpeek-install.sh --prefix "$HOME/.local" --path auto --shell bash
 export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
@@ -53,7 +55,7 @@ sudo apk add git build-base cmake ninja-build pkgconf sqlite-dev lz4-dev \
 </details>
 
 ```bash
-git clone https://github.com/Captain0hamu/seshpeek.git
+git clone --branch v0.4.1 https://github.com/Captain0hamu/seshpeek.git
 cd seshpeek
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build build && cmake --install build --prefix "$HOME/.local"
@@ -66,7 +68,7 @@ export PATH="$HOME/.local/bin:$PATH"; seshui
 
 ```bash
 brew install git cmake ninja pkgconf sqlite lz4 jansson curl openssl@3
-git clone https://github.com/Captain0hamu/seshpeek.git && cd seshpeek
+git clone --branch v0.4.1 https://github.com/Captain0hamu/seshpeek.git && cd seshpeek
 export PKG_CONFIG_PATH="$(brew --prefix sqlite)/lib/pkgconfig:$(brew --prefix curl)/lib/pkgconfig:\
 $(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix)/lib/pkgconfig"
 ```
@@ -84,7 +86,7 @@ seshui
 要：[Nix](https://nixos.org/download/)（flakes 有効）。
 
 ```bash
-nix profile install github:Captain0hamu/seshpeek
+nix profile install github:Captain0hamu/seshpeek/v0.4.1
 seshpeek --help
 seshui
 ```
@@ -92,14 +94,14 @@ seshui
 #### 一時利用
 
 ```bash
-nix run github:Captain0hamu/seshpeek -- --help
-nix run github:Captain0hamu/seshpeek#seshui
+nix run github:Captain0hamu/seshpeek/v0.4.1 -- --help
+nix run github:Captain0hamu/seshpeek/v0.4.1#seshui
 ```
 
 ### アンインストール — バイナリー導入時
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
+curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.1/install.sh
 sh seshpeek-install.sh --prefix "$HOME/.local" --uninstall
 ```
 

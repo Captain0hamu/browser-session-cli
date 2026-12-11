@@ -6,7 +6,7 @@ umask 077
 NAME='seshpeek'
 LEGACY='bsess'
 TUI='seshui'
-DEFAULT_VERSION='0.4.0'
+DEFAULT_VERSION='0.4.1'
 REPOSITORY='Captain0hamu/seshpeek'
 die() { echo "$NAME installer: $*" >&2; exit 1; }
 usage() {

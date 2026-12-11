@@ -68,6 +68,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "v$RELEASE_VERSION" dist/* --verify-tag \
+          gh release create "v$RELEASE_VERSION" dist/* --verify-tag --latest=false \
             --title "$RELEASE_NAME $RELEASE_VERSION" \
             --notes 'Linux x86_64 only. Assets include actual dependency sources, build recipes, notices, and LGPL replacement/relink materials. Checksums are unsigned integrity checks, not proof of signer authenticity. Browser and OS key-service requirements remain external. No other OS or architecture is claimed.'
