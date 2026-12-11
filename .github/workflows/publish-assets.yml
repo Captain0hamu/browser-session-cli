@@ -56,7 +56,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: ${{ github.repository }}
+          repository: Captain0hamu/seshpeek
           ref: ${{ inputs.verification_sha }}
           path: verification
           persist-credentials: false

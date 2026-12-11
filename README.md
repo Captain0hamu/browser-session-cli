@@ -37,7 +37,7 @@ nix develop "$VERIFICATION_DIR#tests" -c python3 "$VERIFICATION_DIR/tools/verify
 ## portable / export
 
 ```sh
-PACKAGE=$("$VERIFICATION_DIR/tools/build-portable.sh" --source "$SESHPEEK_SOURCE_DIR")
+PACKAGE=$(sh "$VERIFICATION_DIR/tools/build-portable.sh" --source "$SESHPEEK_SOURCE_DIR")
 nix develop "$VERIFICATION_DIR#tests" -c python3 "$VERIFICATION_DIR/tools/export-portable.py" \
   "$PACKAGE" /absolute/path/outside-both-checkouts/materials --archive
 ```

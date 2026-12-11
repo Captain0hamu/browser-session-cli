@@ -21,6 +21,22 @@
           tests = native ++ libraries ++ [ python ] ++ (with pkgs; [
             bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools
           ]);
+          # Nix drops self.rev when --override-input changes the root lock.
+          # Recover identity only if the full source NAR matches the pinned Git tree.
+          applicationPin = if builtins.pathExists "${application}/verification.json"
+            then builtins.fromJSON (builtins.readFile "${application}/verification.json") else {};
+          pinnedRevision = applicationPin.verification_commit or "uncommitted";
+          pinnedVerification = builtins.fetchTree {
+            type = "github";
+            owner = "Captain0hamu";
+            repo = "seshpeek";
+            rev = pinnedRevision;
+          };
+          verificationRevision = self.rev or (
+            if builtins.match "[0-9a-f]{40}" pinnedRevision != null &&
+              self.narHash == pinnedVerification.narHash
+            then pinnedRevision
+            else "uncommitted");
           verificationSource = pkgs.lib.cleanSourceWith {
             src = self;
             filter = path: type:
@@ -37,7 +53,7 @@
               "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
             ];
             inherit verificationSource;
-            verificationRevision = self.rev or (self.dirtyRev or "uncommitted");
+            inherit verificationRevision;
             applicationRevision = application.rev or (application.dirtyRev or "uncommitted");
             preConfigure = (old.preConfigure or "") + ''
               if ! grep -q BSESS_VERIFICATION_DIR "$src/CMakeLists.txt"; then

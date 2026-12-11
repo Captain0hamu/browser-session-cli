@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: ${{ github.repository }}
+          repository: Captain0hamu/seshpeek
           ref: ${{ inputs.verification_sha }}
           path: verification
           persist-credentials: false
@@ -98,7 +98,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: ${{ github.repository }}
+          repository: Captain0hamu/seshpeek
           ref: ${{ inputs.verification_sha }}
           path: verification
           persist-credentials: false
@@ -112,6 +112,8 @@ jobs:
           work=$(mktemp -d /tmp/sp.XXXXXXXX)
           echo "TMPDIR=$work" >> "$GITHUB_ENV"
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - name: Exact-input runner guard tests
+        run: python3 verification/tests/test_verify_source.py
       - name: Release C17 and synthetic tests
         run: |
           nix develop ./verification#tests --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file -c \
@@ -155,7 +157,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: ${{ github.repository }}
+          repository: Captain0hamu/seshpeek
           ref: ${{ inputs.verification_sha }}
           path: verification
           persist-credentials: false
@@ -198,7 +200,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: ${{ github.repository }}
+          repository: Captain0hamu/seshpeek
           ref: ${{ inputs.verification_sha }}
           path: verification
           persist-credentials: false
@@ -269,7 +271,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          repository: ${{ github.repository }}
+          repository: Captain0hamu/seshpeek
           ref: ${{ inputs.verification_sha }}
           path: verification
           persist-credentials: false
