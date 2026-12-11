@@ -584,6 +584,30 @@ static void injections(void)
     bs_tui_job_cancel(&job);
     assert(inject == NONE);
     released(pid);
+
+    for (unsigned index = 1; index <= 2; ++index) {
+        begin(index == 1 ? "cancel preflight failure never signals uncertain PID" :
+                           "cancel reap failure after TERM never escalates to KILL");
+        bs_tui_job_init(&job);
+        pid = start(&job, "ignore", 1000);
+        ready(&job, 1);
+        track(&job);
+        signal_target = pid;
+        kill_calls = term_calls = kill9_calls = 0;
+        fail_on(WAIT, index, EIO);
+        bs_tui_job_cancel(&job);
+        assert(inject == NONE);
+        assert(kill_calls == index - 1 && term_calls == index - 1 && kill9_calls == 0);
+        assert(wipes == 1);
+        signal_target = 0;
+        untrack();
+        empty(&job, BS_TUI_JOB_CANCELLED);
+        /* Injected errors leave the child alive; the harness still owns it. */
+        assert(kill(pid, SIGKILL) == 0);
+        while (waitpid(pid, NULL, 0) < 0) assert(errno == EINTR);
+        released(pid);
+        bs_tui_job_reset(&job);
+    }
 }
 #endif
 
