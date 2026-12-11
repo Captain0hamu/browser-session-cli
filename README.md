@@ -4,26 +4,24 @@
 
 [English](README.en.md) · [Build](BUILDING.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
 
-**ブラウザーの「どのタブ・どの scope・どの Cookie？」を、ターミナルからたどる。**
 
-`seshpeek` はブラウザーの保存済みデータや専用 managed instance を調べる C17 CLI。
+ブラウザーの保存済みデータや専用 managed instance を調べる C17 CLI。
 自前の TUI `seshui` では、ブラウザー → profile → タブ → session 候補 / Cookie を選んで確認できます。
 
-## 触って分かる TUI
+## TUI
 
 ![合成データだけを使った seshui の実操作](assets/demo/tui.gif)
 
-デモは `.test` ドメインとダミー Cookie のみ。実 profile・実認証情報は使用しません。
 TUI は値を既定で伏せ、`?` で操作説明を表示します。
 
-clone 後、実 profile を使わず試す（Nix）:
+Nix向けの実profileを使わないテスト用:
 
 ```bash
 ./dev test --nix --test integration
 ./dev demo --nix -- --binary build-dev/nix/normal/seshpeek --run
 ```
 
-## こんなときに
+## 使用例
 
 - **タブを整理する** — 保存済み Firefox タブを列挙し、URL をパイプへ渡す。
 - **scope の違いを調べる** — domain / path / container / partition を混同せず Cookie を確認する。
@@ -38,21 +36,9 @@ seshpeek cookies https://example.test/ --name sessionid
 seshpeek session https://example.test/ --json --redact
 ```
 
-## 設計の特徴と限界
-
-- **native C17** — CLI / TUI に Python runtime や外部 picker は不要。
-- **読み取りと判定を分離** — session 候補はログイン成立の証明ではありません。
-- **scope を保持** — 同名 Cookie を一つの辞書に潰さず、不明な情報を推測で埋めません。
-- **型のある判定処理** — Cookie 選択・session 判定・tab の再検証を typed model で扱います。
-- **通常開発は短い導線** — clone 後の tests は `./dev test`。厳密な SHA 固定は CI / 配布側の責務です。
-
-`fetch` は抽出です。認証 HTTP request、token refresh、DOM / browser storage の取得は行いません。
-offline データは disk に保存された範囲だけで、private / memory-only / 未flush の状態を含むとは限りません。
-内部の型と JSON の移行境界は [Architecture](ARCHITECTURE.md) に記載しています。
-
 ## インストール
 
-### Linux x86_64 — 公開最新版
+### Linux x86_64
 
 ```bash
 curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
@@ -61,7 +47,7 @@ export PATH="$HOME/.local/bin:$PATH"
 seshui
 ```
 
-要：Linux 5.3+、curl、GNU 系ツール、flock、timeout。
+Requires：Linux 5.3+、curl、GNU 系ツール、flock、timeout。
 
 ### Nix — Linux x86_64 / aarch64
 
@@ -80,7 +66,7 @@ nix run github:Captain0hamu/seshpeek#seshui
 ソース build・macOS・対応範囲は [Build](BUILDING.md)、詳細操作は `seshpeek --help`。
 公開最新版と開発 branch の機能は同一とは限りません。[Releases](https://github.com/Captain0hamu/seshpeek/releases) で版を確認してください。
 
-アンインストール（上の installer を使った導入）:
+アンインストール:
 
 ```bash
 sh seshpeek-install.sh --prefix "$HOME/.local" --uninstall
