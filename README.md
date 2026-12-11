@@ -13,8 +13,8 @@
 ### Linux x86_64 — バイナリー（Bash）
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.0/install.sh
-sh seshpeek-install.sh --version 0.4.0 --prefix "$HOME/.local" --path auto --shell bash
+curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
+sh seshpeek-install.sh --prefix "$HOME/.local" --path auto --shell bash
 export PATH="$HOME/.local/bin:$PATH"
 seshpeek --help
 seshui
@@ -84,15 +84,22 @@ seshui
 要：[Nix](https://nixos.org/download/)（flakes 有効）。
 
 ```bash
-nix run github:Captain0hamu/seshpeek/v0.4.0 -- --help
-nix run github:Captain0hamu/seshpeek/v0.4.0#seshui
-nix profile install github:Captain0hamu/seshpeek/v0.4.0
+nix profile install github:Captain0hamu/seshpeek
+seshpeek --help
+seshui
+```
+
+#### 一時利用
+
+```bash
+nix run github:Captain0hamu/seshpeek -- --help
+nix run github:Captain0hamu/seshpeek#seshui
 ```
 
 ### アンインストール — バイナリー導入時
 
 ```bash
-curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/download/v0.4.0/install.sh
+curl -fLo seshpeek-install.sh https://github.com/Captain0hamu/seshpeek/releases/latest/download/install.sh
 sh seshpeek-install.sh --prefix "$HOME/.local" --uninstall
 ```
 
