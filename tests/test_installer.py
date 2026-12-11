@@ -17,6 +17,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -29,6 +30,7 @@ class InstallerTests(unittest.TestCase):
         # independent 600s deadline. This does not extend or suppress failures.
         faulthandler.dump_traceback_later(60, repeat=True)
         self.addCleanup(faulthandler.cancel_dump_traceback_later)
+        self.install_step = 0
         self.temp = tempfile.TemporaryDirectory(prefix='installer-', dir='/tmp/opencode' if Path('/tmp/opencode').is_dir() else None)
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
@@ -77,7 +79,17 @@ class InstallerTests(unittest.TestCase):
         command = ['/bin/sh', str(self.script), '--prefix', str(self.prefix)]
         if local:
             command += ['--artifact-dir', str(self.assets)]
+        self.install_step += 1
+        # Synthetic fixture metadata only; never emit captured child output.
+        diagnostic = {'test': self.id(), 'step': self.install_step,
+                      'fixture': self.prefix.name, 'args': args,
+                      'fault': {key: self.env.get(key) for key in
+                                ('FAULT_SCOPE', 'FAULT_ACTION', 'FAULT_NUMBER')}}
+        print('installer begin ' + json.dumps(diagnostic, sort_keys=True), file=sys.stderr, flush=True)
+        began = time.monotonic()
         result = subprocess.run(command + list(args), env=self.env, text=True, capture_output=True)
+        print(f'installer end step={self.install_step} exit={result.returncode} '
+              f'seconds={time.monotonic()-began:.3f}', file=sys.stderr, flush=True)
         if ok:
             self.assertEqual(result.returncode, 0, result.stderr)
         else:
