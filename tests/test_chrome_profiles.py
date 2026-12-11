@@ -9,6 +9,9 @@ import tempfile
 import unittest
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
+# Deliberate application safety bounds, not real-profile compatibility evidence.
+METADATA_LIMIT = 1024 * 1024
+PROFILE_LIMIT = 4096
 
 
 class ChromeProfiles(unittest.TestCase):
@@ -101,6 +104,29 @@ class ChromeProfiles(unittest.TestCase):
         self.fixture()
         self.assertEqual(len(self.profiles()), 1)
 
+    def test_flatpak_metadata_fifo_and_dedup(self):
+        flatpak = self.home / ".var/app/com.google.Chrome/config/google-chrome"
+        path = self.fixture(flatpak)
+        (path / "Network").mkdir()
+        os.mkfifo(path / "Network/Cookies")
+        os.mkfifo(path / "Cookies")
+        self.assertEqual([p["path"] for p in self.profiles()], [str(path)])
+        self.config.mkdir(parents=True)
+        self.chrome.symlink_to(flatpak, target_is_directory=True)
+        self.assertEqual(len(self.profiles()), 1)
+        (flatpak / "Local State").unlink()
+        self.assertEqual(len(self.profiles()), 1)
+
+    def test_flatpak_suppressed_by_explicit_chrome_overrides(self):
+        flatpak = self.home / ".var/app/com.google.Chrome/config/google-chrome"
+        self.fixture(flatpak)
+        wanted = self.fixture()
+        self.env["CHROME_CONFIG_HOME"] = str(self.config)
+        self.assertEqual([p["path"] for p in self.profiles()], [str(wanted)])
+        self.env.pop("CHROME_CONFIG_HOME")
+        self.env["CHROME_USER_DATA_DIR"] = str(self.chrome)
+        self.assertEqual([p["path"] for p in self.profiles()], [str(wanted)])
+
     def test_fallback_conventional_leaves_with_preferences(self):
         for leaf in ("Default", "Profile 12", "Other", "Profile x"):
             self.fixture(leaf=leaf, state=False)
@@ -148,7 +174,7 @@ class ChromeProfiles(unittest.TestCase):
         for content in ("{", "[]", '{"profile":[]}',
                         '{"profile":{"info_cache":[]}}',
                         '{"profile":{"info_cache":{"Default":{"name":4}}}}',
-                        '{"profile":{},"profile":{}}', " " * (1024 * 1024 + 1)):
+                        '{"profile":{},"profile":{}}', " " * (METADATA_LIMIT + 1)):
             with self.subTest(content=content[:60]):
                 state.write_text(content)
                 self.profiles(code=3)
@@ -184,7 +210,22 @@ class ChromeProfiles(unittest.TestCase):
 
     def test_profile_count_limit(self):
         self.fixture()
-        self.state({f"Profile {i}": {} for i in range(4097)})
+        self.state({f"Profile {i}": {} for i in range(PROFILE_LIMIT + 1)})
+        self.profiles(code=3)
+
+    def test_metadata_size_limit_inclusive_for_both_sources(self):
+        path = self.fixture()
+        state = self.chrome / "Local State"
+        content = state.read_text()
+        state.write_text(content + " " * (METADATA_LIMIT - len(content.encode())))
+        self.assertEqual(len(self.profiles()), 1)
+        state.unlink()
+        prefs = path / "Preferences"
+        content = prefs.read_text()
+        prefs.write_text(content + " " * (METADATA_LIMIT - len(content.encode())))
+        self.assertEqual(len(self.profiles()), 1)
+        with prefs.open("a") as stream:
+            stream.write(" ")
         self.profiles(code=3)
 
     def test_ambiguous_auto_and_duplicate_name(self):

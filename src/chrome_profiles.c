@@ -1,4 +1,5 @@
 #include "bsess.h"
+#include "bsess_platform.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -10,6 +11,7 @@
 #include <unistd.h>
 
 #define PROFILE_LIMIT 4096u
+/* Application safety bound, not a measured Chrome compatibility limit. */
 #define METADATA_LIMIT (1024u * 1024u)
 
 /* Discovery reads only bounded, regular metadata files, never cookie stores. */
@@ -50,10 +52,10 @@ static json_t *metadata(const char *path, bool *missing, bs_error *e)
     }
     char extra;
     ssize_t tail = read(fd, &extra, 1);
-    struct stat after;
-    bool stable = !fstat(fd, &after) && after.st_size == st.st_size &&
-                  after.st_mtim.tv_sec == st.st_mtim.tv_sec &&
-                  after.st_mtim.tv_nsec == st.st_mtim.tv_nsec;
+    struct stat after, named;
+    bool stable = !fstat(fd, &after) && bs_stat_identity_equal(&st, &after) &&
+                  !lstat(path, &named) && S_ISREG(named.st_mode) &&
+                  bs_stat_identity_equal(&after, &named);
     close(fd);
     json_t *result = used == size && tail == 0 && stable
                          ? json_loadb(data, size, JSON_REJECT_DUPLICATES, NULL) : NULL;
@@ -203,6 +205,11 @@ static bool discover_root(json_t *out, const char *input, bs_error *e)
                 continue;
             /* Resolve and contain the directory before reading its Preferences. */
             json_t *one = json_array();
+            if (!one) {
+                bs_fail(e, BS_IO, "Out of memory");
+                ok = false;
+                break;
+            }
             ok = add_profile(one, root, ent->d_name, "", e);
             if (ok && json_array_size(one)) {
                 if (asprintf(&path, "%s/Preferences", bs_str(json_array_get(one, 0), "path")) < 0) {
@@ -245,12 +252,17 @@ static int profile_compare(const void *a, const void *b)
 json_t *bs_chrome_profiles(bs_error *e)
 {
     json_t *out = json_array();
+    if (!out) {
+        bs_fail(e, BS_IO, "Out of memory");
+        return NULL;
+    }
     const char *explicit_root = getenv("CHROME_USER_DATA_DIR");
     if (explicit_root && *explicit_root) {
         if (!discover_root(out, explicit_root, e))
             goto fail;
     } else {
         const char *base = getenv("CHROME_CONFIG_HOME");
+        bool flatpak = !base || !*base;
         if (!base || !*base)
             base = getenv("XDG_CONFIG_HOME");
         char *owned = NULL;
@@ -279,6 +291,23 @@ json_t *bs_chrome_profiles(bs_error *e)
         free(owned);
         if (!ok)
             goto fail;
+        /* Flathub com.google.Chrome uses Google's stable Chrome package:
+         * https://github.com/flathub/com.google.Chrome/blob/master/com.google.Chrome.yaml
+         * Flatpak's default XDG_CONFIG_HOME is ~/.var/app/<app-id>/config:
+         * https://docs.flatpak.org/en/latest/conventions.html#xdg-base-directories
+         * Explicit Chrome environment overrides suppress this additional root. */
+        const char *home = getenv("HOME");
+        if (flatpak && home && *home) {
+            char *root = NULL;
+            if (asprintf(&root, "%s/.var/app/com.google.Chrome/config/google-chrome", home) < 0) {
+                bs_fail(e, BS_IO, "Out of memory");
+                goto fail;
+            }
+            ok = discover_root(out, root, e);
+            free(root);
+            if (!ok)
+                goto fail;
+        }
     }
     /* Stable output independent of directory enumeration and JSON key order. */
     size_t n = json_array_size(out);
@@ -291,8 +320,15 @@ json_t *bs_chrome_profiles(bs_error *e)
         items[i] = json_incref(json_array_get(out, i));
     qsort(items, n, sizeof *items, profile_compare);
     json_array_clear(out);
-    for (size_t i = 0; i < n; ++i)
-        json_array_append_new(out, items[i]);
+    for (size_t i = 0; i < n; ++i) {
+        if (json_array_append_new(out, items[i])) {
+            for (size_t j = i + 1; j < n; ++j)
+                json_decref(items[j]);
+            free(items);
+            bs_fail(e, BS_IO, "Cannot allocate Chrome profile metadata");
+            goto fail;
+        }
+    }
     free(items);
     return out;
 fail:
