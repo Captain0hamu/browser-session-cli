@@ -174,6 +174,35 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(profiles, {"synthetic": True, "other": False})
         self.assertEqual(self.command("default"), str(self.profile))
 
+    def test_install_defaults_count_distinct_paths_not_profile_aliases(self):
+        other = self.profile.parent / "other"
+        other.mkdir()
+        registry = self.profile.parent / "profiles.ini"
+        registry.write_text(
+            "[Profile0]\nName=synthetic\nIsRelative=1\nPath=synthetic.default\n"
+            "[Profile1]\nName=other\nIsRelative=1\nPath=other\nDefault=1\n"
+            "[Profile2]\nName=alias\nIsRelative=1\nPath=synthetic.default\n"
+            "[InstallA]\nDefault=synthetic.default\nLocked=1\n")
+        self.assertEqual(self.command("default"), str(self.profile))
+        self.assertEqual(self.command("profile", "Profile2"), str(self.profile))
+        with registry.open("a") as f:
+            f.write("[InstallB]\nDefault=other\nLocked=1\n")
+        self.command("default", code=2)
+
+    def test_install_absolute_path_order_and_unmatched_legacy_fallback(self):
+        other = self.profile.parent / "other"
+        other.mkdir()
+        profiles = (
+            "[Profile0]\nName=synthetic\nIsRelative=1\nPath=synthetic.default\n"
+            "[Profile1]\nName=other\nIsRelative=1\nPath=other\nDefault=1\n")
+        registry = self.profile.parent / "profiles.ini"
+        install = f"[InstallA]\nDefault={self.profile}\nLocked=1\n"
+        for content in (install + profiles, profiles + install):
+            registry.write_text(content)
+            self.assertEqual(self.command("default"), str(self.profile))
+        registry.write_text(profiles + "[InstallA]\nDefault=missing\nLocked=1\n")
+        self.assertEqual(self.command("default"), str(other))
+
     def test_tabs_history_index_and_generation(self):
         path = self.session()
         first = self.command("tabs", self.profile)

@@ -377,6 +377,15 @@ char *bs_ff_default_profile(bs_error *e)
     json_array_foreach(profiles, i, item)
     {
         if (json_is_true(json_object_get(item, "default"))) {
+            bool seen = false;
+            for (size_t j = 0; j < i; ++j) {
+                json_t *prior = json_array_get(profiles, j);
+                if (json_is_true(json_object_get(prior, "default")) &&
+                    !strcmp(bs_str(prior, "path"), bs_str(item, "path")))
+                    seen = true;
+            }
+            if (seen)
+                continue;
             match = item;
             defaults++;
         }
