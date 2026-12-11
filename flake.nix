@@ -7,15 +7,10 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
       perSystem = nixpkgs.lib.genAttrs systems (system:
       let
-      pkgs = import nixpkgs {
-        inherit system;
-        config.allowUnfreePredicate = p:
-          builtins.elem (nixpkgs.lib.getName p) [ "google-chrome" ];
-      };
+       pkgs = import nixpkgs { inherit system; };
       native = with pkgs; [ cmake ninja pkg-config ];
       curlWs = pkgs.curl.override { websocketSupport = true; };
       libraries = (with pkgs; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [ curlWs ];
-      testPython = pkgs.python3.withPackages (p: [ p.pygobject3 p.cryptography ]);
       source = pkgs.lib.cleanSourceWith {
         src = self;
         filter = path: type:
@@ -28,16 +23,9 @@
         pname = release.name;
         version = release.version;
         src = source;
-        nativeBuildInputs = native ++ [ pkgs.makeWrapper ];
+         nativeBuildInputs = native;
         buildInputs = libraries;
         cmakeFlags = [ "-DBUILD_TESTING=OFF" ];
-        postInstall = ''
-          # Preserve the TUI alias basename for native argv[0] dispatch.
-          wrapProgram $out/bin/${release.name} \
-            --inherit-argv0 \
-            --set-default BSESS_FIREFOX_BINARY ${pkgs.firefox}/bin/firefox \
-            --set-default BSESS_GECKODRIVER_BINARY ${pkgs.geckodriver}/bin/geckodriver
-        '';
       };
       static = pkgs.pkgsStatic;
       mkPortable = target:
@@ -48,26 +36,30 @@
         src = source;
         nativeBuildInputs = (if cross then [
           pkgs.cmake pkgs.ninja target.buildPackages.pkg-config
-        ] else native) ++ [ pkgs.python3 ];
+         ] else native);
         buildInputs = (with target; [ sqlite lz4 jansson openssl glib libsysprof-capture ]) ++ [
           (target.curl.override { websocketSupport = true; })
         ];
         cmakeFlags = [
           "-DBUILD_TESTING=OFF"
           "-DBSESS_STATIC_LINK=ON"
-          "-DBSESS_PORTABLE_MATERIALS=ON"
+           "-DBSESS_PORTABLE_MATERIALS=OFF"
           "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
           "-DCMAKE_SKIP_RPATH=ON"
           "-DCMAKE_EXE_LINKER_FLAGS=-static"
         ] ++ pkgs.lib.optionals cross [
           "-DCMAKE_CROSSCOMPILING_EMULATOR=${pkgs.qemu}/bin/qemu-aarch64"
         ];
-        # Keep application .o files intact for LGPL replacement/relinking.
-        dontStrip = true;
-        # No wrapper or compiled-in browser/store path in the portable candidate.
+         # Verification builds can opt in to preserving relink materials.
+         dontStrip = true;
+         # This executable is not a development library: do not propagate
+         # static dependency headers/tools into its runtime package closure.
+         postFixup = ''
+           rm -f "$out/nix-support/propagated-build-inputs"
+         '';
+         # No wrapper or compiled-in browser/store path in the portable candidate.
       };
       portable = mkPortable static;
-      hasChrome = system == "x86_64-linux";
     in {
       packages = { default = package; ${release.legacy_name} = package;
         ${release.name} = package; ${release.tui_name} = package; inherit portable;
@@ -81,37 +73,17 @@
           type = "app";
           program = "${package}/bin/${release.name}";
           meta.description = "Scoped native browser-session inspection";
-        };
+       };
         ${release.tui_name} = {
           type = "app";
           program = "${package}/bin/${release.tui_name}";
           meta.description = "Read-only scoped browser-session terminal interface";
         };
-      } // pkgs.lib.optionalAttrs hasChrome {
-        chrome-session = {
-          type = "app";
-          meta.description = "Temporary managed Google Chrome session";
-          program = "${pkgs.writeShellScript "${release.name}-chrome-session" ''
-            export BSESS_CHROME_BINARY=${pkgs.google-chrome}/bin/google-chrome-stable
-            exec ${package}/bin/${release.name} browser launch chrome --temporary "$@"
-          ''}";
-        };
-      };
+       };
       devShells = {
         default = pkgs.mkShell {
-          packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [ bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools geckodriver ]);
-          BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
-          BSESS_TEST_PYTHON = "${testPython}/bin/python3";
+           packages = native ++ libraries;
         };
-        browsers = pkgs.mkShell ({
-          packages = native ++ libraries ++ [ testPython ] ++ (with pkgs; [
-            bashInteractive dbus gobject-introspection gnome-keyring zsh fish clang-tools firefox geckodriver
-          ]) ++ pkgs.lib.optionals hasChrome [ pkgs.google-chrome ];
-          BSESS_FIREFOX_BINARY = "${pkgs.firefox}/bin/firefox";
-          BSESS_TEST_PYTHON = "${testPython}/bin/python3";
-        } // pkgs.lib.optionalAttrs hasChrome {
-          BSESS_CHROME_BINARY = "${pkgs.google-chrome}/bin/google-chrome-stable";
-        });
       };
     });
     in {
