@@ -19,7 +19,8 @@ typedef enum {
  * Initialize before use; do not copy or mutate a live job. Fields are readable
  * for polling/capture inspection only. DONE means reaped AND both pipes at EOF,
  * not successful exit, valid JSON, or authenticated metadata. Captures remain
- * owned by the job until reset/cancel; data_size/error_size include embedded NULs. */
+ * owned by the job until reset/cancel; data_size/error_size include embedded NULs.
+ * No other thread or signal handler may concurrently reap the owned child. */
 typedef struct {
     pid_t pid;
     int output, diagnostic, status;

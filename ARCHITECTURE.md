@@ -106,6 +106,8 @@ stdout は4 MiBを超えると失敗、stderr は16 KiBまで保存して残り�
 一回の tick は各 pipe を最大64 KiB読み、CLI timeout に1秒を加えた期限を維持します。
 cancel / reset は未回収の所有子だけへ TERM、最大200ms後に KILL / reap を行い、
 capture を `strlen` でなく記録した byte 長で消去します。回収済み PID や process group は signal しません。
+TERM前とKILL直前に `waitpid(WNOHANG)` で未回収状態を確認し、回収済み・ECHILD・確認不能ならsignalしません。
+この確認は他thread/handlerとの同時reapを安全にするものではなく、jobの単独所有が前提です。
 成功 capture は UI が検証・表示用 copy を作るまで保持し、その後 reset します。
 
 共通の application source list は root `CMakeLists.txt` に `src/tui_job.c` を追加します。

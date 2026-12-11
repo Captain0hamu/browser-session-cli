@@ -42,9 +42,24 @@ static void dispose(bs_tui_job *job)
     bs_tui_job_init(job);
 }
 
+/* No other thread/handler may reap the owned child concurrently. A child
+ * already reaped by outside code is tolerated: never signal a released PID. */
+static bool child_pending(bs_tui_job *job)
+{
+    pid_t result;
+    do {
+        result = waitpid(job->pid, NULL, WNOHANG);
+    } while (result < 0 && errno == EINTR);
+    if (result == 0)
+        return true;
+    /* Reaped, ECHILD, or unable to establish ownership: fail closed. */
+    job->pid = -1;
+    return false;
+}
+
 void bs_tui_job_cancel(bs_tui_job *job)
 {
-    if (job->pid > 0) {
+    if (job->pid > 0 && child_pending(job)) {
         /* Only the unreaped direct child created by start owns this PID. */
         kill(job->pid, SIGTERM);
         double deadline = now() + 0.2;
@@ -54,11 +69,13 @@ void bs_tui_job_cancel(bs_tui_job *job)
                 job->pid = -1;
                 break;
             }
-            if (result < 0 && errno != EINTR)
+            if (result < 0 && errno != EINTR) {
+                job->pid = -1;
                 break;
+            }
             (void)poll(NULL, 0, 10);
         }
-        if (job->pid > 0) {
+        if (job->pid > 0 && child_pending(job)) {
             kill(job->pid, SIGKILL);
             while (waitpid(job->pid, NULL, 0) < 0 && errno == EINTR) {
             }
