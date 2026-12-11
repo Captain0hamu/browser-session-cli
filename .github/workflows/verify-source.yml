@@ -124,7 +124,7 @@ jobs:
         run: |
           nix develop ./verification#tests --override-input application "git+file://$PWD/source?rev=$SOURCE_SHA" --no-write-lock-file -c \
             python3 verification/tools/verify-source.py --source source --source-sha "$SOURCE_SHA" --verification-sha "$VERIFICATION_SHA" --build "$RUNNER_TEMP/build-asan" --mode tests --sanitize
-      - name: Synthetic real TUI demo and terminal cleanup
+      - name: Synthetic CLI and TUI demos and terminal cleanup
         run: |
           name=$(python3 -c 'import json; print(json.load(open("source/release.json"))["name"])')
           nix develop ./verification#tests --no-write-lock-file -c \
