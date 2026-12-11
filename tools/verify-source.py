@@ -61,16 +61,17 @@ def validate_contract(source, verification, source_sha, verification_sha, manife
     interface = load_json(interface_path)
     if interface.get("schema_version") != 1 or interface.get("interface_version") != 1:
         raise ValueError("Unsupported verification interface version (expected 1)")
-    if interface.get("source_series") != "0.4":
-        raise ValueError("Unsupported verification source series (expected 0.4)")
+    series = interface.get("source_series")
+    if series != "0.5":
+        raise ValueError("Unsupported verification source series (expected 0.5)")
     if interface.get("source_environment") != "SESHPEEK_SOURCE_DIR":
         raise ValueError("Unsupported source environment contract")
     if interface.get("cmake_directory_variable") != "BSESS_VERIFICATION_DIR":
         raise ValueError("Unsupported external CMake directory contract")
     release = load_json(source / "release.json")
     if release.get("schema_version") != 1 or not re.fullmatch(
-            r"0\.4\.[0-9]+", str(release.get("version", ""))):
-        raise ValueError("Source release must use schema 1 and version series 0.4")
+            re.escape(series) + r"\.[0-9]+", str(release.get("version", ""))):
+        raise ValueError(f"Source release must use schema 1 and version series {series}")
     record = {"interface": interface, "interface_sha256": file_digest(interface_path),
               "release": release, "release_sha256": file_digest(source / "release.json")}
     manifest = manifest or (source / "verification.json")
@@ -91,7 +92,7 @@ def validate_contract(source, verification, source_sha, verification_sha, manife
         for value in (pin, nested):
             if "interface_version" in value and value["interface_version"] != 1:
                 raise ValueError("Verification manifest interface version mismatch")
-            if "source_series" in value and value["source_series"] != "0.4":
+            if "source_series" in value and value["source_series"] != series:
                 raise ValueError("Verification manifest source series mismatch")
         record["manifest"] = {"path": str(manifest), "sha256": file_digest(manifest), "pin": pin}
     return record

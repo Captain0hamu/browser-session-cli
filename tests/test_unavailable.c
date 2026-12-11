@@ -44,6 +44,12 @@ int main(void)
     rejected(&e);
     assert(!bs_chrome_offline_doctor(&o, &e));
     rejected(&e);
+    assert(!bs_chrome_profiles(&e));
+    rejected(&e);
+    assert(!bs_chrome_profile(NULL, &e));
+    rejected(&e);
+    assert(!bs_chrome_profile(o.profile, &e));
+    rejected(&e);
     source = (json_t *)&o;
     assert(!bs_chrome_offline_cookies(o.profile, &o, "https://example.test/", &source, &e));
     assert(!source);

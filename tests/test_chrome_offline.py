@@ -404,7 +404,7 @@ class ChromeOfflineTests(unittest.TestCase):
                         XDG_CACHE_HOME=str(self.home / ".cache"), TMPDIR=str(self.runtime))
         for name in ("KDE_SESSION_VERSION", "KDE_FULL_SESSION", "XDG_CURRENT_DESKTOP",
                      "DESKTOP_SESSION", "GNOME_KEYRING_CONTROL", "DBUS_STARTER_ADDRESS",
-                     "DBUS_STARTER_BUS_TYPE"):
+                     "DBUS_STARTER_BUS_TYPE", "CHROME_CONFIG_HOME", "CHROME_USER_DATA_DIR"):
             self.env.pop(name, None)
         self.providers = []
         self.values = set()
@@ -552,6 +552,38 @@ class ChromeOfflineTests(unittest.TestCase):
         else:
             self.assertIn("readPassword", methods)
         self.assertFalse(provider.errors)
+
+    def test_discovered_profile_auto_id_name_and_explicit_root(self):
+        provider = self.provider()
+        user = self.home / ".config/google-chrome"
+        user.mkdir(parents=True)
+        self.profile = user / "Default"
+        self.profile.mkdir()
+        (user / "Local State").write_text(json.dumps({"profile": {
+            "info_cache": {"Default": {"name": "Synthetic discovery"}}}}))
+        self.database()
+        self.insert()
+        listed = subprocess.run([BINARY, "profiles", "-b", "chrome", "--backend", "offline",
+                                 "--json"], env=self.env, capture_output=True, text=True,
+                                timeout=10)
+        self.assert_cli_result(listed, 0)
+        identity = json.loads(listed.stdout)[0]["id"]
+        for selection in (None, identity, "Synthetic discovery", str(user)):
+            with self.subTest(selection=selection):
+                args = [BINARY, "cookies", "https://example.test/", "-b", "chrome", "--json",
+                        "--key-store", "secret-service"]
+                if selection:
+                    args += ["--profile", selection]
+                result = subprocess.run(args, env=self.env, capture_output=True, text=True,
+                                        timeout=15)
+                self.assert_cli_result(result, 0)
+                self.assertIn("SYNTHETIC-SESSION-ONLY", result.stdout)
+        result = subprocess.run([BINARY, "session", "https://example.test/", "-b", "chrome",
+                                 "--json", "--key-store", "secret-service"], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assert_cli_result(result, 0)
+        self.assertIn("SYNTHETIC-SESSION-ONLY", result.stdout)
+        self.assert_provider_read(provider)
 
     def test_v24_secret_service_session_and_persistent(self):
         provider = self.provider()

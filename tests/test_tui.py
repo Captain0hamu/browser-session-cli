@@ -13,10 +13,12 @@ import signal
 import sqlite3
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
 import unittest
+from unittest.mock import patch
 
 # test_cli consumes the executable argument, but does not run its unittest suite.
 from test_cli import BINARY, fixture, mozlz4
@@ -42,6 +44,9 @@ class Terminal:
 
     def __init__(self, command, env, rows=100, columns=180):
         self.master, self.slave = pty.openpty()
+        # The master belongs only to the harness; do not change the slave's
+        # shared file status flags or the TUI's stdin mode.
+        os.set_blocking(self.master, False)
         self.saved = terminal_attributes(self.slave)
         self.resize(rows, columns, notify=False)
         self.raw = bytearray()
@@ -72,6 +77,8 @@ class Terminal:
             return
         try:
             chunk = os.read(self.master, 65536)
+        except (BlockingIOError, InterruptedError):
+            return
         except OSError as error:
             if error.errno != errno.EIO:
                 raise
@@ -114,7 +121,34 @@ class Terminal:
     def send(self, keys):
         self.split_trace = None
         self.raw.clear()
-        os.write(self.master, keys)
+        self.write(keys)
+
+    def write(self, keys, timeout=8):
+        """Send every byte while draining output, even under PTY backpressure."""
+        deadline = time.monotonic() + timeout
+        sent = 0
+        while sent < len(keys):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self.eof:
+                raise AssertionError("PTY send incomplete: sent=" + str(sent)
+                                     + " total=" + str(len(keys)) + " eof=" + str(self.eof))
+            try:
+                readable, writable, _ = select.select([self.master], [self.master], [], remaining)
+            except InterruptedError:
+                continue
+            if readable:
+                self.read(0)
+            if writable and not self.eof:
+                try:
+                    count = os.write(self.master, memoryview(keys)[sent:])
+                except (BlockingIOError, InterruptedError):
+                    continue
+                except OSError as error:
+                    raise AssertionError("PTY send failed: errno=" + str(error.errno)
+                                         + " sent=" + str(sent)) from None
+                if count <= 0:
+                    raise AssertionError("PTY send made no progress: sent=" + str(sent))
+                sent += count
 
     def split_diagnostic(self):
         # Only fixed synthetic browser-menu predicates and numeric timings/counts.
@@ -136,7 +170,7 @@ class Terminal:
         started = time.monotonic()
 
         def write(fragment):
-            os.write(self.master, fragment)
+            self.write(fragment)
             self.split_trace["writes_ms"].append(round((time.monotonic() - started) * 1000, 3))
             pending = fcntl.ioctl(self.slave, termios.FIONREAD, struct.pack("i", 0))
             self.split_trace["pending_bytes"].append(struct.unpack("i", pending)[0])
@@ -149,8 +183,7 @@ class Terminal:
             while (remaining := deadline - time.monotonic()) > 0:
                 time.sleep(remaining)
             write(fragment)
-        # Drain only after all fragments are sent, without a blocking wait that
-        # could perturb the next write. expect() handles any later redraws.
+        # Sending is duplex; expect() handles any later redraws.
         self.read(0)
 
     def finish(self, code):
@@ -451,6 +484,213 @@ class TUI(unittest.TestCase):
         t.send(b"v")
         t.expect(lambda s: "[idle]" in s, "safe reveal after failed extraction")
         self.assert_hidden(t)
+        t.send(b"q")
+        t.finish(0)
+
+    def test_url_editor_validation_editing_arrows_cancel_and_scope(self):
+        t = self.start()
+        self.tabs(t)
+        t.send(b"u")
+        t.ready("Enter URL scope")
+        for invalid in (b"", b"not-a-url", b"file:///synthetic", b"https://user:pass@example.test/"):
+            t.send(b"\x15" + invalid + b"\r")
+            t.ready("Invalid URL")
+            self.assertEqual(self.backend_pids(t), [], "Invalid URL started extraction")
+        t.send(b"\x15https://example.test/app/qhb")
+        def url_frame(s, suffix):
+            # Do not send the next batch or signal in the middle of a draw.
+            return ("\nURL> https://example.test/app/" + suffix + "\n" in s
+                    and "Candidates only; extraction is not authentication." in s)
+
+        t.expect(lambda s: url_frame(s, "qhb"), "literal command characters")
+        # A literal sentinel acknowledges consumption of every preceding arrow.
+        # SIGWINCH is asynchronous and cannot acknowledge queued input.
+        t.send(b"\x1b[A\x1b[B\x1b[C\x1b[D\x1bOA\x1bOB\x1bOC\x1bOD\x1b[5~\x1b[6~Z")
+        t.expect(lambda s: url_frame(s, "qhbZ"), "arrows do not become URL characters")
+        t.send(b"\x7f")
+        t.expect(lambda s: url_frame(s, "qhb"), "remove arrow acknowledgement sentinel")
+        t.send("界".encode())
+        t.expect(lambda s: url_frame(s, "qhb界"), "UTF-8 URL input")
+        t.send(b"\x7f")
+        t.expect(lambda s: url_frame(s, "qhb"), "Backspace deletes a UTF-8 unit")
+        t.send(b"\x15https://example.test/app/page\r")
+        t.ready("Explicit URL scope")
+        t.send(b"s")
+        t.ready("Result [REDACTED]")
+        self.assert_hidden(t)
+        t.send(b"v")
+        t.ready("Result [VALUES VISIBLE]")
+        self.scroll_to(t, "TEST-SESSION-ONLY")
+        t.send(b"u")
+        t.ready("Enter URL scope")
+        self.assert_hidden(t)
+        t.send(b"\x15https://other.test/edited\x1b")
+        t.ready("URL entry canceled")
+        t.expect(lambda s: "https://example.test/app/page" in s
+                 and "other.test/edited" not in s, "cancel preserves committed scope")
+        t.send(b"b")
+        t.ready("Choose a browser")
+        self.assert_hidden(t)
+        t.send(b"q")
+        t.finish(0)
+
+    def test_url_editor_bound_and_control_exit_restore_terminal(self):
+        for control, code in ((b"\x03", 130), (b"\x04", 0), (signal.SIGTERM, 143)):
+            with self.subTest(control=control):
+                t = self.start()
+                self.tabs(t)
+                t.send(b"u")
+                t.ready("Enter URL scope")
+                t.send(b"x" * 4097)
+                t.ready("URL input limit is 4096 bytes")
+                t.send(b"\x15https://example.test/\r")
+                t.ready("Explicit URL scope")
+                t.send(b"u")
+                t.ready("Enter URL scope")
+                t.resize(12, 35)
+                t.expect(lambda s: "Ctrl-C quit" in s, "URL editor narrow-terminal notice")
+                if isinstance(control, int):
+                    t.process.send_signal(control)
+                else:
+                    t.send(control)
+                t.finish(code)
+
+    def test_terminal_send_partial_writes_and_duplex_backpressure(self):
+        # This helper must finish writing more than the PTY output capacity
+        # before reading any input. A blocking input-only sender can deadlock
+        # against it. All data is fixed synthetic bytes, never a browser profile.
+        helper = r'''
+import os, termios, tty
+saved = termios.tcgetattr(0)
+def output(data):
+    while data:
+        data = data[os.write(1, data):]
+try:
+    tty.setraw(0)
+    output(b"SYNTHETIC-READY")
+    output(b"z" * 262144)
+    remaining = 65536
+    while remaining:
+        data = os.read(0, min(4096, remaining))
+        if not data or data != b"x" * len(data):
+            raise SystemExit(1)
+        remaining -= len(data)
+    output(b"SYNTHETIC-ACK")
+finally:
+    termios.tcsetattr(0, termios.TCSANOW, saved)
+'''
+        t = Terminal([sys.executable, "-c", helper], self.env)
+        self.addCleanup(t.close)
+        t.expect(lambda s: "SYNTHETIC-READY" in s, "synthetic helper ready")
+        self.assertFalse(os.get_blocking(t.master), "PTY master must be nonblocking")
+        self.assertTrue(os.get_blocking(t.slave), "Harness changed the child stdin file flags")
+        real_write = os.write
+        calls = 0
+        accepted = 0
+
+        def short_write(descriptor, data):
+            nonlocal calls, accepted
+            self.assertEqual(descriptor, t.master)
+            calls += 1
+            if calls == 1:
+                raise InterruptedError(errno.EINTR, "synthetic interrupt")
+            if calls == 2:
+                raise BlockingIOError(errno.EAGAIN, "synthetic backpressure")
+            count = real_write(descriptor, data[:127])
+            accepted += count
+            return count
+
+        t.raw.extend(b"SYNTHETIC-STALE")
+        before = t.total
+        with patch("os.write", new=short_write):
+            t.send(b"x" * 65536)
+        self.assertEqual(accepted, 65536, "Partial writes lost input bytes")
+        self.assertGreater(calls, 2, "Injected write retries were not exercised")
+        self.assertGreater(t.total, before, "Sender did not drain helper output")
+        self.assertFalse(b"SYNTHETIC-STALE" in t.raw, "send did not clear the previous capture")
+        t.expect(lambda s: "SYNTHETIC-ACK" in s, "all synthetic helper bytes acknowledged")
+        t.finish(0)
+
+    @unittest.skipIf(os.uname().sysname == "Darwin", "Chrome offline is Linux-only")
+    def test_chrome_discovery_url_metadata_fifo_and_explicit_url(self):
+        root = Path(self.env["XDG_CONFIG_HOME"]) / "google-chrome"
+        profile = root / "Default"
+        profile.mkdir(parents=True)
+        (root / "Local State").write_text(json.dumps({"profile": {"info_cache": {
+            "Default": {"name": "Synthetic Chrome PTY"}}}}))
+        (profile / "Preferences").write_text(json.dumps({"profile": {"name": "Synthetic Chrome PTY"}}))
+        (profile / "Network").mkdir()
+        os.mkfifo(profile / "Network" / "Cookies", 0o600)
+        env = dict(self.env, PATH="/no-browser-or-http-executable")
+        t = self.start(explicit=False, env=env)
+        t.ready("Choose a browser")
+        t.send(b"j\r")
+        t.ready("Profiles / managed instances")
+        t.expect(lambda s: "Synthetic Chrome PTY" in s, "Chrome local profile discovery")
+        t.send(b"\r")
+        t.ready("Enter URL scope")
+        t.send(b"\x1b")
+        t.ready("URL entry canceled")
+        t.send(b"\r")
+        t.ready("Enter URL scope")
+        t.send(b"https://example.test/app/page\r")
+        t.ready("Explicit URL scope")
+        t.send(b"\r")
+        self.actions(t)
+        t.send(b"\r")
+        t.ready("Result [REDACTED]")
+        t.expect(lambda s: '"url"' in s and "Explicit URL scope" in s,
+                 "Chrome metadata with FIFO cookie store")
+        self.assert_hidden(t)
+        (profile / "Network" / "Cookies").unlink()
+        with sqlite3.connect(profile / "Network" / "Cookies") as db:
+            db.executescript("""
+                CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO meta VALUES('version','24');
+                CREATE TABLE cookies(name TEXT, value TEXT, host_key TEXT, path TEXT,
+                    expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER,
+                    has_expires INTEGER, is_persistent INTEGER, samesite INTEGER,
+                    top_frame_site_key TEXT, has_cross_site_ancestor INTEGER,
+                    encrypted_value BLOB);
+            """)
+            db.executemany("INSERT INTO cookies VALUES(?,?,?,?,0,1,1,0,0,1,'',0,X'')",
+                           [("sessionid", "TEST-SESSION-ONLY", "example.test", "/app"),
+                            ("sessionid", "TEST-OTHER-SITE", "other.test", "/")])
+        for key, field in ((b"s", '"sessions"'), (b"c", '"cookies"')):
+            t.send(key)
+            t.ready("Result [REDACTED]")
+            t.expect(lambda s: field in s, "Chrome scoped extraction without OS key")
+            self.assert_hidden(t)
+            t.send(b"v")
+            t.ready("Result [VALUES VISIBLE]")
+            self.scroll_to(t, "TEST-SESSION-ONLY")
+            t.send(b"e")
+            self.actions(t)
+            self.assert_hidden(t)
+        t.send(b"hh")
+        t.ready("Profiles / managed instances")
+        t.send(b"\r")
+        t.ready("Enter URL scope")
+        t.expect(lambda s: "URL> " in s and "https://example.test/app/page" not in s,
+                 "profile back discards typed URL")
+        t.send(b"\x04")
+        t.finish(0)
+        t = self.start("--browser", "chrome", "--profile", str(profile),
+                       "--backend", "offline", "--url", "https://example.test/app/page",
+                       explicit=False, env=env)
+        t.ready("Explicit URL scope")
+        t.send(b"\r\r")
+        t.ready("Result [REDACTED]")
+        t.send(b"u")
+        t.ready("Enter URL scope")
+        t.send(b"\x15https://other.test/edited\r")
+        t.ready("Explicit URL scope")
+        t.send(b"h")
+        t.ready("Profiles / managed instances")
+        t.send(b"\r")
+        t.ready("Explicit URL scope")
+        t.expect(lambda s: "https://example.test/app/page" in s
+                 and "other.test/edited" not in s, "profile back discards owned URL, not argv URL")
         t.send(b"q")
         t.finish(0)
 

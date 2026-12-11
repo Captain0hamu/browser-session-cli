@@ -72,7 +72,7 @@ static void menus(void)
     assert(strstr(s, "Choose a browser"));
     assert(strstr(s, "> firefox | Firefox | Saved profiles"));
     assert(strstr(s, "chrome | Google Chrome | Unavailable on this target"));
-    assert(strstr(s, "b browser | e items | s session | c cookies | r refresh | v values (result)"));
+    assert(strstr(s, "u URL | b browser | e items | s session | c cookies | r refresh"));
     assert(strstr(s, "h back | j/k move | l/Enter select | ? help | q quit"));
     bounded(s, 80, 24, false);
     free(s);
@@ -157,11 +157,35 @@ static void horizontal_results(void)
     free(s);
 }
 
+static void url_input(void)
+{
+    bs_tui_view view = {.screen = BS_TUI_URL, .columns = 80, .lines = 24,
+                        .url_input = "https://example.test/\033[99H\a\xe2\x80\xae\xff"};
+    char *s = render(&view);
+    assert(strstr(s, "Enter URL scope") && strstr(s, "URL> https://example.test/"));
+    assert(strstr(s, "\\x1b[99H\\x07\\u202e\\xff"));
+    assert(!strstr(s, "\033[99H"));
+    assert(strstr(s, "Esc cancel") && strstr(s, "Ctrl-U clear"));
+    bounded(s, 80, 24, false);
+    free(s);
+    char long_url[4097];
+    memset(long_url, 'x', sizeof long_url - 1);
+    long_url[4096] = 0;
+    view.url_input = long_url;
+    for (unsigned columns = 3; columns <= 300; ++columns) {
+        view.columns = columns;
+        s = render(&view);
+        bounded(s, columns, 24, false);
+        free(s);
+    }
+}
+
 int main(void)
 {
     assert(setlocale(LC_ALL, "C.UTF-8") || setlocale(LC_ALL, "en_US.UTF-8"));
     menus();
     horizontal_results();
+    url_input();
     json_t *records = json_array();
     assert(records);
     for (unsigned i = 0; i < 200; ++i) {
