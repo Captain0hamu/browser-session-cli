@@ -33,10 +33,31 @@ JSON の decode / encode に失敗した場合は error を返し、不完全な
 
 ## 移行境界 — 全体を型付けしたとは主張しない
 
-今回の対象は session classification / grouping です。
+今回の対象は Cookie selection と session classification / grouping です。
 取得 adapter、CLI orchestration、TUI records、既存 renderer には `json_t *` が残ります。
 `bs_session_bundles()` は既存 caller の出力互換性を守るための境界です。
 これらを全て一度に変更せず、JSON 契約を tests で固定した上で domain 単位に移します。
+
+## Cookie selection の境界
+
+Cookie の name / domain / path / context、host-only / secure / session-only の既知・不明、
+optional な numeric expiry は共通の borrowed metadata へ decode します。
+session 判定も同じ metadata を使い、独立した二つの Cookie 解釈を持ちません。
+query は URL / requested context / exact name に限定し、巨大な CLI options 全体を core に渡しません。
+現在時刻は引数なので、期限の境界を固定時刻で test できます。
+
+view は JSON record 内の文字列を借りるだけで、破棄処理を持ちません。
+record の削除・交換後に view を再利用しないことが寿命の条件です。
+session grouping の scope IDs は decoded batch 内だけで有効で、context の文字列や永続 ID ではありません。
+
+Cookie value、SameSite、http-only、未知の protocol fields、構造化された partition まで
+「完全な Cookie struct」へ詰め替えません。選択に不要な情報は元 record に保持し、既存 serializer へ渡します。
+これにより typed selection が追加フィールドを落とす reserializer になることを防ぎます。
+
+移行は policy の書き換えではありません。browser ごとの正規化、unknown / null、
+domain / path の既存規則、取得時と最終出力前の期限確認を維持します。
+特に Chrome の URL scope 判定は ciphertext / key access より前、exact name / candidate 判定は取得後です。
+name に合わないから鍵のエラーを隠す、といった処理順の変更は行いません。
 
 ## 開発と配布を分ける
 
@@ -53,8 +74,9 @@ static 配布では実際に使用した source / objects / library sources / re
 ## English summary
 
 Acquisition adapters read browser-specific data; domain logic classifies it; presentation adapters serialize or render it.
-The session domain uses explicit types, bounded collections, and documented ownership rather than JSON key lookups as its state model.
+Cookie selection and session classification share borrowed metadata and explicit typed state, rather than treating JSON key lookups as their domain model.
 Candidate identification never implies successful server authentication, and unknown metadata must remain unknown.
 
-This is an incremental migration, not a claim that the whole application is JSON-free. Existing backend, orchestration, and TUI contracts remain JSON-based at explicit compatibility boundaries.
+Views must not outlive their backing records or survive record replacement. Time is an explicit input to selection. Unused fields stay in the original record, preserving arbitrary protocol metadata and output order.
+This is an incremental migration, not a claim that the whole application is JSON-free. Existing acquisition payloads, output envelopes, profiles/tabs and TUI contracts remain JSON-based at explicit compatibility boundaries.
 Local development allows edited working trees through `./dev test`; immutable source/tool pairing is reserved for CI and distribution. Both paths delegate to CMake and CTest.

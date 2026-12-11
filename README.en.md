@@ -43,7 +43,7 @@ seshpeek session https://example.test/ --json --redact
 - **Native C17:** no Python runtime or external picker required by the CLI / TUI.
 - **Candidates are not authentication:** extraction does not prove server acceptance.
 - **Scope stays intact:** equal names do not collapse distinct cookies; unknown metadata stays unknown.
-- **Typed session logic:** explicit domain state and ownership, with JSON handled at the boundary.
+- **Typed selection and classification:** shared Cookie metadata and explicit domain ownership, with JSON handled at the boundary.
 - **A short development path:** `./dev test` handles local testing; immutable SHA pairing belongs to CI / releases.
 
 `fetch` extracts data. It does not send authenticated HTTP requests, refresh tokens, or collect DOM / browser storage.

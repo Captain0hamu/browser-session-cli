@@ -43,7 +43,7 @@ seshpeek session https://example.test/ --json --redact
 - **native C17** — CLI / TUI に Python runtime や外部 picker は不要。
 - **読み取りと判定を分離** — session 候補はログイン成立の証明ではありません。
 - **scope を保持** — 同名 Cookie を一つの辞書に潰さず、不明な情報を推測で埋めません。
-- **型のある判定処理** — session domain の状態と所有権を明示し、JSON は境界で扱います。
+- **型のある判定処理** — Cookie 選択と session 判定で metadata を共有し、JSON は境界で扱います。
 - **通常開発は短い導線** — clone 後の tests は `./dev test`。厳密な SHA 固定は CI / 配布側の責務です。
 
 `fetch` は抽出です。認証 HTTP request、token refresh、DOM / browser storage の取得は行いません。

@@ -41,3 +41,21 @@ maintainer が統合時に扱います。自動 cache の branch や編集は勝
 
 合成 fixture のみ使用し、実 profile・Cookie/token・個人 URL・capture を commit しないでください。
 デモは `./dev demo -- --binary /path/to/seshpeek --run` で合成データだけの TUI を起動します。
+
+## 選択・分類の変更先
+
+| 変更する意味 | アプリ側 | 検証側 |
+|---|---|---|
+| domain / path / security / expiry / context の選択 | `src/cookie.c` | Cookie core tests、`test_offline_extra.py` / `test_chrome_offline.py` / `test_live_protocol.py` |
+| normalized JSON と borrowed view の境界 | `src/cookie_json.c` | 境界 tests、任意の追加 field / null / 順序の回帰確認 |
+| session role / evidence / grouping / warnings | `src/session.c` | `test_session_model.c` / `test_session_model.py` |
+| session の JSON 互換性・staging | `src/session_json.c` | `test_session_model.py`、CLI integration / UX tests |
+
+まず意味を担当する pure core の test を追加し、その後 browser adapter と CLI の回帰を確認します。
+単に使わない JSON field を削除して test を通すのではなく、元 record の追加情報が出力まで残ることも確認します。
+通常の入口は同じです。
+
+```sh
+./dev test --nix --test 'cookie|session|integration'
+./dev test --nix --sanitize --test 'cookie|session|integration'
+```
